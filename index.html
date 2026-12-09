@@ -1,0 +1,151 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8" />
+  <meta
+    name="viewport"
+    content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover"
+  />
+  <meta name="theme-color" content="#f2efe8" />
+  <title>SENDS — мини-биржа</title>
+  <link rel="stylesheet" href="styles.css" />
+  <script src="https://telegram.org/js/telegram-web-app.js"></script>
+  <script>
+    // Тему ставим до отрисовки, чтобы в тёмном Telegram не мигала светлая.
+    try {
+      var tgApp = window.Telegram && window.Telegram.WebApp;
+      var isDark = tgApp
+        ? tgApp.colorScheme === "dark"
+        : window.matchMedia && window.matchMedia("(prefers-color-scheme: dark)").matches;
+      if (isDark) document.documentElement.classList.add("dark");
+    } catch (e) {}
+  </script>
+</head>
+<body>
+  <div class="app">
+    <header class="top">
+      <div class="brand">
+        <div class="logo"><span class="snd logo-s">S</span></div>
+        <div class="brand-text">
+          <div class="brand-name">SENDS</div>
+          <div class="brand-sub">мини-биржа</div>
+        </div>
+      </div>
+      <div class="user" id="userName">гость</div>
+    </header>
+
+    <section class="card hero">
+      <div class="hero-top">
+        <span class="label">Капитал</span>
+        <span class="delta" id="equityDelta">0,00%</span>
+      </div>
+      <div class="hero-value" id="equityValue"><span class="snd">S</span>1 000,00</div>
+      <div class="hero-meta">
+        <span>Свободно <b id="cashValue">1 000,00</b></span>
+        <span class="sep"></span>
+        <span>В акциях <b id="stockValue">0,00</b></span>
+      </div>
+      <div class="hero-spark" id="heroSpark">
+        <svg viewBox="0 0 100 40" preserveAspectRatio="none" aria-hidden="true">
+          <path vector-effect="non-scaling-stroke" />
+        </svg>
+      </div>
+    </section>
+
+    <div class="tabs" role="tablist" aria-label="Разделы">
+      <button class="tab active" data-tab="market" role="tab" aria-selected="true">Рынок</button>
+      <button class="tab" data-tab="portfolio" role="tab" aria-selected="false">Портфель</button>
+    </div>
+
+    <div class="feed" id="feed">
+      <span class="dot"></span>
+      <span class="feed-text" id="feedText">Рынок открыт · цены обновляются каждые 3 секунды</span>
+    </div>
+
+    <main>
+      <section class="pane" id="tab-market" role="tabpanel">
+        <div class="sec-head">
+          <h2>Акции</h2>
+          <span class="hint">10 компаний</span>
+        </div>
+        <div class="list" id="marketList"></div>
+        <p class="legal">
+          Учебная игра. Компании, тикеры и цены вымышлены, реальных денег нет.
+        </p>
+      </section>
+
+      <section class="pane" id="tab-portfolio" role="tabpanel" hidden>
+        <div class="card cashcard">
+          <span class="label">Свободные сенды</span>
+          <div class="cash-value" id="cashBig"><span class="snd">S</span>1 000,00</div>
+          <button class="ghost" id="resetBtn" type="button">Начать заново</button>
+        </div>
+
+        <div class="sec-head">
+          <h2>В портфеле</h2>
+          <span class="hint" id="holdCount"></span>
+        </div>
+        <div class="list" id="holdList"></div>
+        <div class="empty" id="holdEmpty" hidden>
+          <div class="empty-icon">◌</div>
+          <div class="empty-title">Пока пусто</div>
+          <div class="empty-sub">Купите первую акцию на вкладке «Рынок».</div>
+        </div>
+        <p class="legal">
+          Стоимость портфеля меняется вместе с курсами. Это игра, а не инвестиции.
+        </p>
+      </section>
+    </main>
+  </div>
+
+  <div class="backdrop" id="backdrop" aria-hidden="true"></div>
+
+  <section class="sheet" id="sheet" role="dialog" aria-modal="true" aria-hidden="true">
+    <div class="grab"></div>
+
+    <div class="sheet-top">
+      <div class="mark" id="sheetMark">N</div>
+      <div class="sheet-title">
+        <div class="sheet-name" id="sheetName">Nova Grid</div>
+        <div class="sheet-meta" id="sheetMeta">NOVA · Энергия</div>
+      </div>
+      <button class="icon" id="sheetClose" type="button" aria-label="Закрыть">✕</button>
+    </div>
+
+    <div class="sheet-price">
+      <span class="sheet-value" id="sheetPrice"><span class="snd">S</span>0,00</span>
+      <span class="delta" id="sheetDelta">0,00%</span>
+    </div>
+
+    <div class="chart-wrap"><canvas id="sheetChart"></canvas></div>
+
+    <div class="pos" id="sheetPos"></div>
+
+    <div class="trade">
+      <div class="side" role="tablist" aria-label="Сделка">
+        <button class="side-btn active" data-side="buy" type="button">Купить</button>
+        <button class="side-btn" data-side="sell" type="button">Продать</button>
+      </div>
+
+      <label class="amount">
+        <span class="snd">S</span>
+        <input
+          id="amountInput"
+          type="text"
+          inputmode="decimal"
+          autocomplete="off"
+          placeholder="0"
+          aria-label="Сумма сделки в сендах"
+        />
+      </label>
+
+      <div class="chips" id="chips"></div>
+      <button class="action" id="tradeBtn" type="button">Купить</button>
+    </div>
+  </section>
+
+  <div class="toast" id="toast" role="status" aria-live="polite"></div>
+
+  <script src="app.js"></script>
+</body>
+</html>

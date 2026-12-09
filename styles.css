@@ -442,6 +442,15 @@ html.dark .tabs {
   color: var(--muted);
 }
 
+.legal .build {
+  display: block;
+  margin-top: 4px;
+  font-size: 10.5px;
+  letter-spacing: 0.02em;
+  opacity: 0.7;
+  font-variant-numeric: tabular-nums;
+}
+
 /* ---------- lists ---------- */
 
 .list {
@@ -1010,6 +1019,29 @@ html.dark .toast {
 /* В открытой карточке уведомление поднимается над кнопкой сделки. */
 body.locked .toast {
   bottom: calc(98px + env(safe-area-inset-bottom));
+}
+
+/* ---------- boot error (виден только при сбое) ---------- */
+
+.boot-error {
+  position: fixed;
+  left: 12px;
+  right: 12px;
+  bottom: calc(12px + env(safe-area-inset-bottom));
+  z-index: 90;
+  padding: 12px 14px;
+  border-radius: 14px;
+  border: 1px solid rgba(189, 69, 59, 0.35);
+  background: #fff4f2;
+  color: #8d2f27;
+  box-shadow: 0 18px 40px -20px rgba(0, 0, 0, 0.4);
+  font: 12px/1.45 ui-monospace, SFMono-Regular, Consolas, monospace;
+  white-space: pre-wrap;
+}
+
+html.dark .boot-error {
+  background: #2a1512;
+  color: #f3b4ad;
 }
 
 /* ---------- small screens ---------- */

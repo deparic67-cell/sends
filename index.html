@@ -8,17 +8,73 @@
   />
   <meta name="theme-color" content="#f2efe8" />
   <title>SENDS — мини-биржа</title>
-  <link rel="stylesheet" href="styles.css" />
-  <script src="https://telegram.org/js/telegram-web-app.js"></script>
+  <link rel="stylesheet" href="styles.css?v=20261209b" />
+  <script>
+    // SDK Telegram грузим в фоне и не ждём дольше 2,5 с.
+    // Если telegram.org недоступен (бывает в РФ), игра всё равно запустится.
+    (function () {
+      window.__tgSdkReady = new Promise(function (resolve) {
+        var done = false;
+        function finish() {
+          if (done) return;
+          done = true;
+          resolve();
+        }
+        var s = document.createElement("script");
+        s.src = "https://telegram.org/js/telegram-web-app.js";
+        s.async = true;
+        s.onload = finish;
+        s.onerror = finish;
+        document.head.appendChild(s);
+        setTimeout(finish, 2500);
+      });
+    })();
+  </script>
   <script>
     // Тему ставим до отрисовки, чтобы в тёмном Telegram не мигала светлая.
-    try {
-      var tgApp = window.Telegram && window.Telegram.WebApp;
-      var isDark = tgApp
-        ? tgApp.colorScheme === "dark"
-        : window.matchMedia && window.matchMedia("(prefers-color-scheme: dark)").matches;
-      if (isDark) document.documentElement.classList.add("dark");
-    } catch (e) {}
+    (function () {
+      function hashParams() {
+        var out = {};
+        var raw = String(location.hash || "").replace(/^#/, "");
+        if (!raw) return out;
+        var parts = raw.split("&");
+        for (var i = 0; i < parts.length; i += 1) {
+          var eq = parts[i].indexOf("=");
+          if (eq < 0) continue;
+          try {
+            out[parts[i].slice(0, eq)] = decodeURIComponent(parts[i].slice(eq + 1));
+          } catch (e) {}
+        }
+        return out;
+      }
+      function darkByColor(hex) {
+        var h = String(hex || "").replace("#", "");
+        if (h.length === 3) {
+          h = h.charAt(0) + h.charAt(0) + h.charAt(1) + h.charAt(1) + h.charAt(2) + h.charAt(2);
+        }
+        if (h.length !== 6) return null;
+        var r = parseInt(h.slice(0, 2), 16);
+        var g = parseInt(h.slice(2, 4), 16);
+        var b = parseInt(h.slice(4, 6), 16);
+        if (isNaN(r) || isNaN(g) || isNaN(b)) return null;
+        return (r * 299 + g * 587 + b * 114) / 1000 < 128;
+      }
+      var dark = null;
+      try {
+        var p = hashParams();
+        if (p.tgWebAppThemeParams) {
+          dark = darkByColor(JSON.parse(p.tgWebAppThemeParams).bg_color);
+        }
+      } catch (e) {}
+      if (dark === null) {
+        var app = window.Telegram && window.Telegram.WebApp;
+        if (app) dark = app.colorScheme === "dark";
+      }
+      if (dark === null) {
+        dark = !!(window.matchMedia && window.matchMedia("(prefers-color-scheme: dark)").matches);
+      }
+      if (dark) document.documentElement.classList.add("dark");
+    })();
   </script>
 </head>
 <body>
@@ -71,6 +127,7 @@
         <div class="list" id="marketList"></div>
         <p class="legal">
           Учебная игра. Компании, тикеры и цены вымышлены, реальных денег нет.
+          <span class="build">сборка 09.12b</span>
         </p>
       </section>
 
@@ -146,6 +203,24 @@
 
   <div class="toast" id="toast" role="status" aria-live="polite"></div>
 
-  <script src="app.js"></script>
+  <noscript>
+    <div class="boot-error">
+      Для игры нужен JavaScript. Включите его в настройках браузера и откройте страницу снова.
+    </div>
+  </noscript>
+
+  <div class="boot-error" id="bootError" hidden></div>
+  <script>
+    // Если игра не смогла запуститься, показываем текст ошибки вместо пустого экрана.
+    window.addEventListener("error", function (event) {
+      var box = document.getElementById("bootError");
+      if (!box) return;
+      box.hidden = false;
+      box.textContent =
+        "Ошибка запуска: " + (event.message || "неизвестная") +
+        ". Пришлите этот текст разработчику.";
+    });
+  </script>
+  <script src="app.js?v=20261209b"></script>
 </body>
 </html>

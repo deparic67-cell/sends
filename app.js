@@ -25,7 +25,8 @@
     { id: "ECHO", name: "Echo Sound", sector: "Музыка", price: 112.7, vol: 0.012, drift: 0.0002, tone: "#6a6f8f" }
   ];
 
-  const CFG = Object.fromEntries(ASSETS.map((a) => [a.id, a]));
+  const CFG = {};
+  for (const a of ASSETS) CFG[a.id] = a;
 
   const NEWS = [
     { id: "NOVA", text: "Nova Grid закрыла контракт на поставку энергии", d: 0.035 },
@@ -40,8 +41,13 @@
     { id: "ECHO", text: "Echo Sound подписала известного артиста", d: 0.033 }
   ];
 
-  const tg =
+  let tg =
     window.Telegram && window.Telegram.WebApp ? window.Telegram.WebApp : null;
+
+  // SDK Telegram грузится отдельно и может появиться уже после старта игры.
+  function refreshTg() {
+    tg = window.Telegram && window.Telegram.WebApp ? window.Telegram.WebApp : null;
+  }
 
   /* ---------- formatting ---------- */
 
@@ -846,9 +852,16 @@
     }
   }
 
+  let tgInited = false;
+
   function initTelegram() {
-    if (!tg) return;
+    if (!tg || tgInited) return;
+    tgInited = true;
     try {
+      document.documentElement.setAttribute(
+        "data-tg",
+        tg.platform || "unknown"
+      );
       tg.ready();
       tg.expand();
       if (tg.onEvent) tg.onEvent("themeChanged", () => {
@@ -911,6 +924,15 @@
 
   applyTheme();
   initTelegram();
+
+  // Если SDK Telegram подгрузился позже (медленный telegram.org), догоняем его.
+  if (window.__tgSdkReady && typeof window.__tgSdkReady.then === "function") {
+    window.__tgSdkReady.then(function () {
+      refreshTg();
+      applyTheme();
+      initTelegram();
+    });
+  }
 
   catchUp();
 

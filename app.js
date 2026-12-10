@@ -1,14 +1,15 @@
-import { createEngine } from "./game.js?v=20261209c";
-
 /* ============================================================
-   SENDS — виртуальная биржа для Telegram.
-   Баланс, портфель и сделки — на сервере. Цены считаются локально
-   по общей формуле и не требуют запросов.
+   SENDS v2 — клиент мини-аппа.
+   Все деньги, сделки и цены считает сервер (/api/v2/*).
+   Клиент только показывает данные и рисует графики.
    ============================================================ */
 
 const API_URL = "https://sends-api.deparic67.workers.dev";
-const START_CENTS = 10000;
-const TICK_MS = 5000;
+const BOT_USERNAME = "rillsnotbot";
+const SYNC_MS = 25000;
+const MARKET_MS = 18000;
+const LEADERS_TTL = 20000;
+const REDUCED = window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
 
 const $ = (id) => document.getElementById(id);
 
@@ -20,13 +21,9 @@ const nfPct = new Intl.NumberFormat("ru-RU", {
   minimumFractionDigits: 2,
   maximumFractionDigits: 2
 });
-const nfQty = new Intl.NumberFormat("ru-RU", { maximumFractionDigits: 4 });
-
-const nfDate = new Intl.DateTimeFormat("ru-RU", {
-  day: "2-digit",
-  month: "2-digit",
-  year: "numeric"
-});
+const nfQty = new Intl.NumberFormat("ru-RU", { maximumFractionDigits: 6 });
+const nfDate = new Intl.DateTimeFormat("ru-RU", { day: "numeric", month: "long", year: "numeric" });
+const nfShort = new Intl.DateTimeFormat("ru-RU", { month: "short" });
 const nfDateTime = new Intl.DateTimeFormat("ru-RU", {
   day: "2-digit",
   month: "2-digit",
@@ -59,18 +56,38 @@ function escapeHtml(value) {
 }
 
 function classFor(value) {
-  return value > 0.00001 ? "up" : value < -0.00001 ? "down" : "";
+  const number = Number(value) || 0;
+  return number > 0.00001 ? "up" : number < -0.00001 ? "down" : "neutral";
 }
 
 function parseNumber(raw) {
   const normalized = String(raw == null ? "" : raw)
     .replace(/\s+/g, "")
-    .replace(",", ".");
+    .replace(/,/g, ".");
   const value = Number(normalized);
   return Number.isFinite(value) ? value : NaN;
 }
 
-/* ---------- Telegram ---------- */
+function shortMonth(date) {
+  return nfShort.format(date).replace(/\.$/, "");
+}
+
+function tipDate(t, period) {
+  const date = new Date(Number(t) || Date.now());
+  const time = String(date.getHours()).padStart(2, "0") + ":" + String(date.getMinutes()).padStart(2, "0");
+  if (period === "1D" || period === "1W") {
+    return date.getDate() + " " + shortMonth(date) + ", " + time;
+  }
+  if (period === "ALL") {
+    return date
+      .toLocaleDateString("ru-RU", { day: "numeric", month: "short", year: "numeric" })
+      .replace(/\s*г\.?$/, "")
+      .replace(/\./g, "");
+  }
+  return date.getDate() + " " + shortMonth(date);
+}
+
+/* ---------------- Telegram ---------------- */
 
 let tg = null;
 
@@ -78,17 +95,10 @@ function hashParams() {
   const out = {};
   const raw = String(location.hash || "").replace(/^#/, "");
   if (!raw) return out;
-  const parts = raw.split("&");
-  for (const part of parts) {
-    const eq = part.indexOf("=");
-    if (eq < 0) continue;
-    const key = part.slice(0, eq);
-    try {
-      out[key] = decodeURIComponent(part.slice(eq + 1));
-    } catch (error) {
-      out[key] = part.slice(eq + 1);
-    }
-  }
+  try {
+    const params = new URLSearchParams(raw);
+    for (const [key, value] of params.entries()) out[key] = value;
+  } catch (error) {}
   return out;
 }
 
@@ -124,14 +134,14 @@ function applyAccent(hex) {
   const rgb = hexToRgb(hex);
   if (!rgb) return;
   const light = {
-    r: rgb.r + (255 - rgb.r) * 0.2,
-    g: rgb.g + (255 - rgb.g) * 0.2,
-    b: rgb.b + (255 - rgb.b) * 0.2
+    r: rgb.r + (255 - rgb.r) * 0.22,
+    g: rgb.g + (255 - rgb.g) * 0.22,
+    b: rgb.b + (255 - rgb.b) * 0.22
   };
   const root = document.documentElement.style;
   root.setProperty("--accent", hex);
   root.setProperty("--accent-2", rgbToHex(light));
-  root.setProperty("--accent-rgb", `${rgb.r},${rgb.g},${rgb.b}`);
+  root.setProperty("--accent-rgb", rgb.r + "," + rgb.g + "," + rgb.b);
   root.setProperty("--accent-ink", luminance(hex) > 0.55 ? "#101216" : "#ffffff");
 }
 
@@ -164,13 +174,25 @@ function setupTelegram() {
 
   if (tg.BackButton) {
     tg.BackButton.onClick(() => {
-      if (isRenameOpen()) closeRename();
-      else if (isSheetOpen()) closeSheet();
+      if (isSheetOpen()) closeSheet();
+      else if (isNameOpen()) closeName();
+      else if (isSub(state.active)) go("more");
     });
   }
 }
 
-/* ---------- API ---------- */
+function haptic(kind) {
+  if (!tg || !tg.HapticFeedback) return;
+  try {
+    if (kind === "success" || kind === "error" || kind === "warning") {
+      tg.HapticFeedback.notificationOccurred(kind);
+    } else {
+      tg.HapticFeedback.impactOccurred(kind || "light");
+    }
+  } catch (error) {}
+}
+
+/* ---------------- API ---------------- */
 
 class ApiError extends Error {
   constructor(code, message) {
@@ -191,8 +213,16 @@ const ERROR_TEXT = {
   not_enough_shares: "Недостаточно бумаг.",
   no_position: "Этих бумаг у вас нет.",
   min_amount: "Минимальная сделка — $1.",
+  too_small: "Слишком маленькая сделка.",
+  asset_unavailable: "Цена этого инструмента сейчас недоступна.",
+  bad_symbol: "Неизвестный инструмент.",
+  bad_side: "Выберите покупку или продажу.",
+  bad_qty: "Укажите количество.",
+  trade_failed: "Сделка не прошла. Попробуйте ещё раз.",
   name_too_short: "Имя короче 2 символов.",
   name_too_long: "Имя длиннее 24 символов.",
+  frame_locked: "Эта рамка ещё не открыта.",
+  glow_locked: "Это свечение ещё не открыто.",
   not_registered: "Профиль ещё не создан. Откройте игру заново.",
   server_error: "Ошибка сервера. Попробуйте позже."
 };
@@ -238,261 +268,580 @@ async function api(path, body) {
   return payload;
 }
 
-/* ---------- state ---------- */
+/* ---------------- state ---------------- */
 
 const state = {
   ready: false,
-  spec: null,
-  specKey: "",
-  engine: null,
-  me: null,
-  prices: {},
-  step: -1,
-  clockSkew: 0,
   active: "market",
+  serverTime: 0,
+  assets: [],
+  assetMap: {},
+  quotes: {},
+  marketOpen: false,
+  stocksConfigured: true,
+  player: null,
+  holdings: [],
+  stockCents: 0,
+  equityCents: 0,
+  profitPct: 0,
+  weekPct: 0,
+  rank: 0,
+  profitRank: 0,
+  playersCount: 0,
+  favorites: [],
+  cosmetics: { frames: ["default"], glows: ["default"] },
+  referral: null,
+  quests: [],
+  filter: "all",
   leaderKind: "balance",
   leaders: null,
   leadersAt: 0,
   leadersBusy: false,
-  history: [],
-  historyLoaded: false,
-  sheet: { symbol: null, side: "buy", controlsKey: "" },
+  trades: [],
+  tradesLoaded: false,
+  tradesBusy: false,
+  equity: { period: "1D", points: [], flat: false, loading: false, token: 0 },
+  portfolio: { period: "1D", points: [], flat: false, loading: false, token: 0 },
+  sheet: {
+    open: false,
+    symbol: "",
+    side: "buy",
+    period: "1D",
+    points: [],
+    loading: false,
+    token: 0,
+    unavailable: false
+  },
   busy: false,
-  timer: null
+  syncing: false,
+  lastSync: 0,
+  timers: []
 };
 
 function holdingFor(symbol) {
-  if (!state.me) return null;
-  return state.me.holdings.find((item) => item.symbol === symbol) || null;
+  return state.holdings.find((item) => item.symbol === symbol) || null;
+}
+
+function quoteFor(symbol) {
+  return state.quotes[symbol] || null;
+}
+
+function isSub(name) {
+  return ["profile", "shop", "friends", "favorites", "learn", "about"].includes(name);
+}
+
+function recomputeTotals() {
+  if (!state.player) return;
+  let stock = 0;
+  state.holdings = state.holdings.map((holding) => {
+    const quote = quoteFor(holding.symbol);
+    const price = quote && quote.priceCents ? quote.priceCents : holding.priceCents || holding.avgPriceCents || 0;
+    const value = Math.round(holding.qty * price);
+    const cost = Math.round(holding.qty * holding.avgPriceCents);
+    stock += value;
+    return {
+      ...holding,
+      priceCents: price,
+      valueCents: value,
+      pnlCents: value - cost,
+      pnlPct: cost > 0 ? Math.round(((value - cost) / cost) * 10000) / 100 : 0,
+      stale: Boolean(quote && quote.stale),
+      priceAvailable: Boolean(quote && quote.priceCents)
+    };
+  });
+  state.stockCents = stock;
+  state.equityCents = Number(state.player.cashCents || 0) + stock;
+  const base = Number(state.player.baseCents || 10000);
+  state.profitPct = base > 0 ? Math.round(((state.equityCents - base) / base) * 10000) / 100 : 0;
 }
 
 function applyState(data) {
-  if (!data || !data.spec || !data.player) return;
+  if (!data || !data.player) return;
 
-  const specKey = JSON.stringify(data.spec);
-  if (!state.engine || state.specKey !== specKey) {
-    state.spec = data.spec;
-    state.specKey = specKey;
-    state.engine = createEngine(data.spec);
+  if (Array.isArray(data.assets) && data.assets.length) {
+    state.assets = data.assets;
+    const map = {};
+    for (const asset of data.assets) map[asset.symbol] = asset;
+    state.assetMap = map;
   }
+  if (data.quotes) state.quotes = data.quotes;
+  if (typeof data.marketOpen === "boolean") state.marketOpen = data.marketOpen;
+  if (typeof data.stocksConfigured === "boolean") state.stocksConfigured = data.stocksConfigured;
+  if (typeof data.serverTime === "number") state.serverTime = data.serverTime;
 
-  state.me = data;
-  state.clockSkew = Number(data.serverTime || Date.now()) - Date.now();
-  state.step = -1;
+  state.player = data.player;
+  if (Array.isArray(data.holdings)) state.holdings = data.holdings;
+  if (typeof data.stockCents === "number") state.stockCents = data.stockCents;
+  if (typeof data.equityCents === "number") state.equityCents = data.equityCents;
+  if (typeof data.profitPct === "number") state.profitPct = data.profitPct;
+  if (typeof data.weekPct === "number") state.weekPct = data.weekPct;
+  if (typeof data.rank === "number") state.rank = data.rank;
+  if (typeof data.profitRank === "number") state.profitRank = data.profitRank;
+  if (typeof data.playersCount === "number") state.playersCount = data.playersCount;
+  if (Array.isArray(data.favorites)) state.favorites = data.favorites;
+  if (data.cosmetics && Array.isArray(data.cosmetics.frames)) state.cosmetics = data.cosmetics;
+  if (data.referral) state.referral = data.referral;
+  if (Array.isArray(data.quests)) state.quests = data.quests;
+
+  recomputeTotals();
   state.ready = true;
-  recompute(true);
-  hideBoot();
-}
-
-function recompute(force) {
-  if (!state.me || !state.engine) return;
-
-  const now = Date.now() + state.clockSkew;
-  const step = state.engine.stepAt(now);
-  if (!force && step === state.step) return;
-  state.step = step;
-  state.prices = state.engine.pricesAt(step);
-
-  const me = state.me;
-  let stock = 0;
-  for (const item of me.holdings) {
-    const price = state.prices[item.symbol] || item.priceCents || 0;
-    item.priceCents = price;
-    item.valueCents = Math.round(item.qty * price);
-    const cost = Math.round(item.qty * item.avgPriceCents);
-    item.pnlCents = item.valueCents - cost;
-    item.pnlPct = cost > 0 ? (item.pnlCents / cost) * 100 : 0;
-    stock += item.valueCents;
-  }
-  me.stockCents = stock;
-  me.equityCents = me.player.cashCents + stock;
-
-  const base = START_CENTS + (me.player.depositsCents || 0);
-  me.profitPct = base > 0 ? ((me.equityCents - base) / base) * 100 : 0;
-
   renderAll();
+  hideBoot();
+  hideOffline();
 }
 
-function changePct(symbol, ticks) {
-  if (!state.engine) return 0;
-  const now = state.prices[symbol];
-  const prev = state.engine.priceAt(symbol, state.step - (ticks || 12));
-  if (!now || !prev) return 0;
-  return ((now - prev) / prev) * 100;
+function applyQuotes(data) {
+  if (!data || !data.quotes) return;
+  state.quotes = data.quotes;
+  if (typeof data.marketOpen === "boolean") state.marketOpen = data.marketOpen;
+  if (typeof data.stocksConfigured === "boolean") state.stocksConfigured = data.stocksConfigured;
+  if (typeof data.serverTime === "number") state.serverTime = data.serverTime;
+  recomputeTotals();
+  renderHero();
+  renderMarket();
+  renderPortfolio();
+  if (state.sheet.open) renderSheet();
 }
 
-/* ---------- charts ---------- */
+/* ---------------- charts ---------------- */
 
-function linePath(values, width, height, pad) {
-  const total = values.length;
-  if (!total) return "";
-  if (total === 1) return `M${pad} ${height / 2}`;
+function createChart(canvas, tip, options) {
+  const opts = options || {};
+  const chart = {
+    canvas,
+    tip,
+    points: [],
+    period: "1D",
+    hover: -1,
+    geom: null,
+    animStart: 0,
+    raf: 0,
+    color: "accent",
+    setData(points, period, color) {
+      if (chart.raf) {
+        cancelAnimationFrame(chart.raf);
+        chart.raf = 0;
+      }
+      chart.points = Array.isArray(points) ? points.filter((p) => p && Number.isFinite(Number(p.t)) && Number.isFinite(Number(p.p))) : [];
+      chart.period = period || chart.period;
+      chart.color = color || "auto";
+      chart.hover = -1;
+      chart.animStart = REDUCED ? 0 : performance.now();
+      if (chart.tip) chart.tip.classList.remove("show");
+      if (opts.empty) opts.empty.hidden = chart.points.length > 1;
+      if (opts.loading) opts.loading.hidden = true;
+      chart.draw();
+    },
+    setLoading(on) {
+      if (opts.loading) opts.loading.hidden = !on;
+      if (on && opts.empty) opts.empty.hidden = true;
+    },
+    setEmpty(text) {
+      if (opts.empty) {
+        opts.empty.textContent = text;
+        opts.empty.hidden = false;
+      }
+    },
+    refresh() {
+      chart.animStart = 0;
+      chart.draw();
+    },
+    draw() {
+      if (!canvas) return;
+      const rect = canvas.getBoundingClientRect();
+      const width = Math.floor(rect.width);
+      const height = Math.floor(rect.height);
+      if (width < 8 || height < 8) return;
 
+      const dpr = Math.min(window.devicePixelRatio || 1, 2);
+      if (canvas.width !== Math.floor(width * dpr) || canvas.height !== Math.floor(height * dpr)) {
+        canvas.width = Math.floor(width * dpr);
+        canvas.height = Math.floor(height * dpr);
+      }
+      const ctx = canvas.getContext("2d");
+      if (!ctx) return;
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      ctx.clearRect(0, 0, width, height);
+
+      const points = chart.points;
+      if (!points.length) {
+        chart.geom = null;
+        return;
+      }
+
+      const padX = 4;
+      const padTop = 12;
+      const padBottom = 8;
+      let min = Infinity;
+      let max = -Infinity;
+      for (const point of points) {
+        const value = Number(point.p);
+        if (value < min) min = value;
+        if (value > max) max = value;
+      }
+      if (!Number.isFinite(min) || !Number.isFinite(max)) return;
+      if (max === min) {
+        const shift = Math.max(1, Math.abs(max) * 0.003);
+        min -= shift;
+        max += shift;
+      }
+      const span = max - min || 1;
+      const plotW = width - padX * 2;
+      const plotH = height - padTop - padBottom;
+
+      const xAt = (index) => padX + (points.length === 1 ? plotW / 2 : (index / (points.length - 1)) * plotW);
+      const yAt = (value) => padTop + (1 - (value - min) / span) * plotH;
+
+      chart.geom = { width, height, padX, padTop, padBottom, min, max, plotW, plotH, xAt, yAt };
+
+      // Сетка — очень тихая, чтобы не спорить с линией.
+      ctx.save();
+      ctx.strokeStyle = "rgba(255,255,255,0.055)";
+      ctx.lineWidth = 1;
+      for (let i = 0; i < 3; i += 1) {
+        const y = padTop + (plotH * i) / 2;
+        ctx.beginPath();
+        ctx.moveTo(padX, y + 0.5);
+        ctx.lineTo(width - padX, y + 0.5);
+        ctx.stroke();
+      }
+      ctx.restore();
+
+      const first = Number(points[0].p);
+      const last = Number(points[points.length - 1].p);
+      const tone = chart.color === "accent" ? "accent" : last >= first ? "up" : "down";
+      const color = tone === "up" ? "60,224,141" : tone === "down" ? "255,95,124" : "53,224,192";
+
+      let progress = 1;
+      if (!REDUCED && chart.animStart) {
+        progress = Math.min(1, Math.max(0, (performance.now() - chart.animStart) / 480));
+        progress = 1 - Math.pow(1 - progress, 3);
+      }
+
+      const count = Math.max(2, Math.round(points.length * progress));
+      const visible = points.slice(0, count);
+
+      // Заливка
+      const gradient = ctx.createLinearGradient(0, padTop, 0, height);
+      gradient.addColorStop(0, "rgba(" + color + ",0.26)");
+      gradient.addColorStop(0.7, "rgba(" + color + ",0.05)");
+      gradient.addColorStop(1, "rgba(" + color + ",0)");
+      ctx.beginPath();
+      ctx.moveTo(xAt(0), yAt(visible[0].p));
+      for (let i = 1; i < visible.length; i += 1) {
+        ctx.lineTo(xAt(i), yAt(visible[i].p));
+      }
+      ctx.lineTo(xAt(visible.length - 1), height - padBottom);
+      ctx.lineTo(xAt(0), height - padBottom);
+      ctx.closePath();
+      ctx.fillStyle = gradient;
+      ctx.fill();
+
+      // Линия
+      ctx.save();
+      ctx.beginPath();
+      ctx.moveTo(xAt(0), yAt(visible[0].p));
+      for (let i = 1; i < visible.length; i += 1) {
+        ctx.lineTo(xAt(i), yAt(visible[i].p));
+      }
+      ctx.strokeStyle = "rgba(" + color + ",0.98)";
+      ctx.lineWidth = 2.1;
+      ctx.lineJoin = "round";
+      ctx.lineCap = "round";
+      ctx.shadowColor = "rgba(" + color + ",0.55)";
+      ctx.shadowBlur = 11;
+      ctx.stroke();
+      ctx.restore();
+
+      // Точка на конце
+      const endX = xAt(visible.length - 1);
+      const endY = yAt(visible[visible.length - 1].p);
+      ctx.save();
+      ctx.beginPath();
+      ctx.arc(endX, endY, 3.2, 0, Math.PI * 2);
+      ctx.fillStyle = "rgb(" + color + ")";
+      ctx.shadowColor = "rgba(" + color + ",0.8)";
+      ctx.shadowBlur = 14;
+      ctx.fill();
+      ctx.restore();
+
+      // Перекрестие
+      if (chart.hover >= 0 && chart.hover < points.length) {
+        const hx = xAt(chart.hover);
+        const hy = yAt(points[chart.hover].p);
+        ctx.save();
+        ctx.setLineDash([3, 4]);
+        ctx.strokeStyle = "rgba(255,255,255,0.3)";
+        ctx.lineWidth = 1;
+        ctx.beginPath();
+        ctx.moveTo(hx, padTop - 3);
+        ctx.lineTo(hx, height - padBottom);
+        ctx.stroke();
+        ctx.setLineDash([]);
+        ctx.beginPath();
+        ctx.arc(hx, hy, 4, 0, Math.PI * 2);
+        ctx.fillStyle = "#0b0e15";
+        ctx.strokeStyle = "rgba(" + color + ",1)";
+        ctx.lineWidth = 2;
+        ctx.fill();
+        ctx.stroke();
+        ctx.restore();
+      }
+
+      if (progress < 1) {
+        chart.raf = requestAnimationFrame(() => chart.draw());
+      } else {
+        chart.animStart = 0;
+      }
+    },
+    onMove(event) {
+      if (!chart.points.length || !chart.geom) return;
+      const rect = canvas.getBoundingClientRect();
+      const x = Math.max(0, Math.min(rect.width, event.clientX - rect.left));
+      const g = chart.geom;
+      const ratio = g.plotW > 0 ? Math.max(0, Math.min(1, (x - g.padX) / g.plotW)) : 0;
+      const index = Math.round(ratio * (chart.points.length - 1));
+      if (index === chart.hover) return;
+      chart.hover = index;
+      chart.draw();
+
+      if (!chart.tip) return;
+      const point = chart.points[index];
+      chart.tip.textContent = tipDate(point.t, chart.period) + " — " + money(point.p);
+      chart.tip.classList.add("show");
+
+      const tipRect = chart.tip.getBoundingClientRect();
+      const pointX = g.xAt(index);
+      const pointY = g.yAt(point.p);
+      let left = pointX + 12;
+      if (left + tipRect.width > rect.width - 6) left = pointX - tipRect.width - 12;
+      if (left < 6) left = 6;
+      let top = pointY - tipRect.height - 12;
+      if (top < 4) top = Math.min(rect.height - tipRect.height - 4, pointY + 12);
+      chart.tip.style.left = left + "px";
+      chart.tip.style.top = Math.max(4, top) + "px";
+      chart.tip.style.right = "auto";
+    },
+    onLeave() {
+      chart.hover = -1;
+      if (chart.tip) chart.tip.classList.remove("show");
+      chart.draw();
+    }
+  };
+
+  if (canvas) {
+    canvas.addEventListener("pointermove", (event) => chart.onMove(event));
+    canvas.addEventListener("pointerdown", (event) => chart.onMove(event));
+    canvas.addEventListener("pointerleave", () => chart.onLeave());
+    canvas.addEventListener("pointercancel", () => chart.onLeave());
+  }
+
+  if (typeof ResizeObserver === "function" && canvas) {
+    const observer = new ResizeObserver(() => chart.draw());
+    observer.observe(canvas);
+  }
+
+  return chart;
+}
+
+const charts = {};
+
+/* ---------------- rendering helpers ---------------- */
+
+function markClass(kind) {
+  return kind === "stock" ? "stock" : kind === "game" ? "game" : "";
+}
+
+function sparkPath(quote) {
+  if (!quote || !quote.priceCents) return "";
+  const change = Number(quote.changePct) || 0;
+  let seed = 0;
+  const text = String(quote.symbol || "");
+  for (let i = 0; i < text.length; i += 1) seed = (seed * 31 + text.charCodeAt(i)) | 0;
+  const random = () => {
+    seed = Math.imul(seed ^ (seed >>> 15), 2246822519);
+    seed = Math.imul(seed ^ (seed >>> 13), 3266489917);
+    return ((seed ^ (seed >>> 16)) >>> 0) / 4294967296;
+  };
+  const count = 14;
+  const start = 1 / (1 + change / 100);
+  const values = [];
+  for (let i = 0; i < count; i += 1) {
+    const base = start + (1 - start) * (i / (count - 1));
+    const noise = (random() - 0.5) * 0.012 * (1 - i / count / 2);
+    values.push(base + noise);
+  }
   let min = Infinity;
   let max = -Infinity;
   for (const value of values) {
     if (value < min) min = value;
     if (value > max) max = value;
   }
-
   const span = max - min || 1;
-  const flat = max === min;
-  const stepX = (width - pad * 2) / (total - 1);
   let path = "";
-
-  for (let i = 0; i < total; i += 1) {
-    const x = pad + i * stepX;
-    const y = flat
-      ? height / 2
-      : pad + (1 - (values[i] - min) / span) * (height - pad * 2);
-    path += `${i ? "L" : "M"}${x.toFixed(2)} ${y.toFixed(2)} `;
+  for (let i = 0; i < values.length; i += 1) {
+    const x = (i / (values.length - 1)) * 58;
+    const y = 3 + (1 - (values[i] - min) / span) * 20;
+    path += (i ? "L" : "M") + x.toFixed(1) + " " + y.toFixed(1) + " ";
   }
   return path.trim();
 }
 
-function areaPath(values, width, height, pad) {
-  const line = linePath(values, width, height, pad);
-  if (!line) return "";
-  return (
-    line +
-    ` L${(width - pad).toFixed(2)} ${(height - pad).toFixed(2)}` +
-    ` L${pad} ${(height - pad).toFixed(2)} Z`
-  );
+function rowAnimated(container) {
+  return !container.dataset.ready ? "" : " no-anim";
 }
 
-function portfolioSeries(count) {
-  if (!state.me || !state.engine) return [];
-  const out = [];
-  const total = Math.max(2, Math.min(80, count));
-  for (let s = state.step - total + 1; s <= state.step; s += 1) {
-    let value = state.me.player.cashCents;
-    for (const item of state.me.holdings) {
-      value += item.qty * state.engine.priceAt(item.symbol, s);
-    }
-    out.push(value);
+function settleRows(container) {
+  container.dataset.ready = "1";
+}
+
+function assetRow(asset, index, animate) {
+  const quote = quoteFor(asset.symbol);
+  const favorite = state.favorites.includes(asset.symbol);
+  const available = quote && quote.priceCents;
+  const change = quote ? Number(quote.changePct) || 0 : 0;
+  const tone = classFor(change);
+  const price = available ? money(quote.priceCents) : "—";
+  const delta = available ? pct(change) : "—";
+  const path = sparkPath(quote);
+  const subParts = [asset.symbol, asset.sector];
+  if (!available) {
+    subParts.push("данные недоступны");
+  } else if (asset.kind === "stock" && quote && quote.marketOpen === false) {
+    subParts.push('<span class="closed">рынок закрыт</span>');
+  } else if (quote && quote.stale) {
+    subParts.push("устарело");
   }
-  return out;
-}
 
-function sparkFor(symbol) {
-  const values = state.engine.history(symbol, state.step, 24);
-  return linePath(values, 64, 26, 2);
-}
-
-/* ---------- rendering ---------- */
-
-function renderAll() {
-  if (!state.me) return;
-  renderHero();
-  renderMarket();
-  renderPortfolio();
-  renderProfile();
-  if (state.active === "leaders") renderLeaders();
-  if (state.sheet.symbol) renderSheet();
+  return `
+    <div class="asset-row${animate}" data-symbol="${escapeHtml(asset.symbol)}" role="button" tabindex="0" style="--i:${index}">
+      <span class="mark ${markClass(asset.kind)}">${escapeHtml(asset.symbol.slice(0, 1))}</span>
+      <span class="row-main">
+        <b>${escapeHtml(asset.name)}</b>
+        <span class="row-sub">${subParts.map((part) => (part.indexOf("<") === 0 ? part : escapeHtml(part))).join(" · ")}</span>
+      </span>
+      <span class="spark ${tone}">
+        <svg viewBox="0 0 58 26" preserveAspectRatio="none" aria-hidden="true"><path d="${path}"></path></svg>
+      </span>
+      <span class="price">
+        <b>${price}</b>
+        <span class="delta ${tone}">${delta}</span>
+      </span>
+      <button class="star-btn ${favorite ? "on" : ""}" type="button" data-star="${escapeHtml(asset.symbol)}" aria-label="${favorite ? "Убрать из избранного" : "В избранное"}" aria-pressed="${favorite ? "true" : "false"}">${favorite ? "★" : "☆"}</button>
+    </div>`;
 }
 
 function renderHero() {
-  const me = state.me;
-  $("equityValue").textContent = money(me.equityCents);
-
+  if (!state.player) return;
+  $("equityValue").textContent = money(state.equityCents);
   const delta = $("equityDelta");
-  delta.textContent = pct(me.profitPct);
-  delta.className = "pill " + classFor(me.profitPct);
-
-  $("cashValue").textContent = money(me.player.cashCents);
-  $("stockValue").textContent = money(me.stockCents);
-  $("whoBtn").textContent = me.player.name;
-
-  const chart = $("heroChart");
-  chart.classList.toggle("down", me.profitPct < 0);
-
-  const values = portfolioSeries(36);
-  $("heroPath").setAttribute("d", linePath(values, 300, 64, 4));
-  $("heroArea").setAttribute("d", areaPath(values, 300, 64, 4));
-}
-
-function assetRow(asset) {
-  const price = state.prices[asset.symbol] || asset.baseCents;
-  const change = changePct(asset.symbol, 12);
-  const path = sparkFor(asset.symbol);
-  const tone = classFor(change);
-
-  return `
-    <button class="row" data-symbol="${escapeHtml(asset.symbol)}" type="button">
-      <span class="mark">${escapeHtml(asset.symbol.slice(0, 1))}</span>
-      <span class="row-main">
-        <b>${escapeHtml(asset.name)}</b>
-        <span class="row-sub">${escapeHtml(asset.symbol)} · ${escapeHtml(asset.sector)}</span>
-      </span>
-      <span class="spark ${tone}">
-        <svg viewBox="0 0 64 26" preserveAspectRatio="none" aria-hidden="true">
-          <path d="${path}"></path>
-        </svg>
-      </span>
-      <span class="price">
-        <b>${money(price)}</b>
-        <span class="delta ${tone}">${pct(change)}</span>
-      </span>
-    </button>`;
+  delta.textContent = pct(state.profitPct);
+  delta.className = "pill " + classFor(state.profitPct);
+  $("cashValue").textContent = money(state.player.cashCents);
+  $("stockValue").textContent = money(state.stockCents);
 }
 
 function renderMarket() {
-  if (!state.engine) return;
-  const assets = state.engine.assets;
-  const stocks = assets.filter((asset) => asset.kind === "stock");
-  const currencies = assets.filter((asset) => asset.kind !== "stock");
+  const list = $("assetList");
+  if (!list) return;
 
-  $("stockList").innerHTML = stocks.map(assetRow).join("");
-  $("currencyList").innerHTML = currencies.map(assetRow).join("");
+  document.querySelectorAll("#marketFilters button").forEach((button) => {
+    const active = button.dataset.filter === state.filter;
+    button.classList.toggle("active", active);
+    button.setAttribute("aria-selected", active ? "true" : "false");
+  });
+
+  const filter = state.filter;
+  let assets = state.assets;
+  if (filter === "fav") assets = assets.filter((asset) => state.favorites.includes(asset.symbol));
+  else if (filter !== "all") assets = assets.filter((asset) => asset.kind === filter);
+
+  const hint = $("marketHint");
+  if (filter === "crypto") hint.textContent = "24/7";
+  else if (filter === "stock") hint.textContent = !state.stocksConfigured ? "нет данных" : state.marketOpen ? "рынок открыт" : "рынок закрыт";
+  else if (filter === "game") hint.textContent = "игровые валюты";
+  else if (filter === "fav") hint.textContent = state.favorites.length + " в избранном";
+  else hint.textContent = state.assets.length + " инструментов";
+
+  const status = $("marketStatus");
+  if (filter === "stock" && (!state.stocksConfigured || !state.marketOpen)) {
+    status.hidden = false;
+    status.innerHTML = !state.stocksConfigured
+      ? "<b>Данные по акциям временно недоступны.</b> Крипта и игровые валюты работают в обычном режиме."
+      : "<b>Рынок акций закрыт.</b> Показываем последние цены. Торги идут по будням с 9:30 до 16:00 по Нью-Йорку.";
+  } else {
+    status.hidden = true;
+  }
+
+  const animate = rowAnimated(list);
+  if (!assets.length) {
+    list.innerHTML = filter === "fav"
+      ? `<div class="empty"><div class="empty-icon">☆</div><div class="empty-title">Список пуст</div><div class="empty-sub">Нажмите звёздочку у актива на рынке.</div></div>`
+      : `<div class="empty"><div class="empty-title">Ничего не найдено</div><div class="empty-sub">Попробуйте другой фильтр.</div></div>`;
+  } else {
+    list.innerHTML = assets.map((asset, index) => assetRow(asset, index, animate)).join("");
+  }
+  settleRows(list);
 }
 
 function renderPortfolio() {
-  const me = state.me;
-  $("cashBig").textContent = money(me.player.cashCents);
-  $("stockBig").textContent = money(me.stockCents);
+  if (!state.player) return;
+  $("portfolioCash").textContent = money(state.player.cashCents);
+  $("portfolioStock").textContent = money(state.stockCents);
+  $("portfolioEquity").textContent = money(state.equityCents);
+  const week = $("portfolioWeek");
+  week.textContent = pct(state.weekPct);
+  week.className = "pill " + classFor(state.weekPct);
 
-  const holdings = me.holdings.filter((item) => item.qty > 0);
-  $("holdCount").textContent = holdings.length
-    ? `${holdings.length} ${holdings.length === 1 ? "бумага" : "бумаги"}`
-    : "";
+  const holdings = state.holdings.filter((item) => item.qty > 0);
+  $("holdCount").textContent = holdings.length ? holdings.length + " " + plural(holdings.length, "актив", "актива", "активов") : "";
   $("holdEmpty").hidden = holdings.length > 0;
 
-  $("holdList").innerHTML = holdings
-    .map((item) => {
-      const asset = state.engine.assets[state.engine.index.get(item.symbol)];
-      const tone = classFor(item.pnlCents);
+  const list = $("holdList");
+  const animate = rowAnimated(list);
+  list.innerHTML = holdings
+    .map((holding, index) => {
+      const asset = state.assetMap[holding.symbol] || { name: holding.name, kind: holding.kind || "crypto", sector: "" };
+      const tone = classFor(holding.pnlCents);
       return `
-        <button class="row" data-symbol="${escapeHtml(item.symbol)}" type="button">
-          <span class="mark">${escapeHtml(item.symbol.slice(0, 1))}</span>
+        <div class="asset-row${animate}" data-symbol="${escapeHtml(holding.symbol)}" role="button" tabindex="0" style="--i:${index}">
+          <span class="mark ${markClass(asset.kind)}">${escapeHtml(holding.symbol.slice(0, 1))}</span>
           <span class="row-main">
-            <b>${escapeHtml((asset && asset.name) || item.symbol)}</b>
-            <span class="row-sub">${qtyText(item.qty)} шт · средняя ${money(item.avgPriceCents)}</span>
+            <b>${escapeHtml(asset.name || holding.name)}</b>
+            <span class="row-sub">${qtyText(holding.qty)} ${escapeHtml(holding.symbol)} · средняя ${money(holding.avgPriceCents)}</span>
           </span>
+          <span class="spark"></span>
           <span class="price">
-            <b>${money(item.valueCents)}</b>
-            <span class="delta ${tone}">${pct(item.pnlPct)}</span>
+            <b>${money(holding.valueCents)}</b>
+            <span class="delta ${tone}">${pct(holding.pnlPct)}</span>
           </span>
-        </button>`;
+          <span></span>
+        </div>`;
     })
     .join("");
-
-  renderHistory();
-
-  const hidden = me.player.hidden;
-  $("hideToggle").classList.toggle("on", hidden);
-  $("hideToggle").setAttribute("aria-checked", hidden ? "true" : "false");
+  settleRows(list);
+  renderTrades();
 }
 
-function renderHistory() {
-  const list = $("tradeList");
-  const trades = state.history;
-  $("tradeEmpty").hidden = trades.length > 0;
+function plural(number, one, few, many) {
+  const mod10 = number % 10;
+  const mod100 = number % 100;
+  if (mod10 === 1 && mod100 !== 11) return one;
+  if (mod10 >= 2 && mod10 <= 4 && (mod100 < 12 || mod100 > 14)) return few;
+  return many;
+}
 
+function renderTrades() {
+  const list = $("tradeList");
+  if (!list) return;
+  const trades = state.trades || [];
+  $("tradeEmpty").hidden = trades.length > 0;
+  const animate = rowAnimated(list);
   list.innerHTML = trades
-    .map((trade) => {
+    .map((trade, index) => {
       const buy = trade.side === "buy";
       return `
-        <div class="trade-row">
+        <div class="trade-row${animate}" style="--i:${index}">
           <span class="side-dot ${buy ? "buy" : "sell"}">${buy ? "+" : "−"}</span>
           <span class="tr-main">
             <b>${buy ? "Купили" : "Продали"} ${qtyText(trade.qty)} ${escapeHtml(trade.symbol)}</b>
@@ -502,57 +851,208 @@ function renderHistory() {
         </div>`;
     })
     .join("");
+  settleRows(list);
 }
 
 function renderProfile() {
-  const me = state.me;
-  const player = me.player;
-
-  $("pname").textContent = player.name;
-  $("whoBtn").textContent = player.name;
-  $("avatar").textContent = (player.name || "?").slice(0, 1).toUpperCase();
-  $("psince").textContent = "в игре с " + nfDate.format(new Date(player.createdAt));
+  if (!state.player) return;
+  const player = state.player;
+  const initial = (player.name || "?").slice(0, 1).toUpperCase();
+  $("profileName").textContent = player.name;
+  $("profileAvatar").textContent = initial;
+  $("profileSince").textContent = player.createdAt ? "в игре с " + nfDate.format(new Date(player.createdAt)) : "в игре";
 
   $("pCash").textContent = money(player.cashCents);
-  $("pStock").textContent = money(me.stockCents);
-  $("pEquity").textContent = money(me.equityCents);
-  $("pProfit").textContent = pct(me.profitPct);
-  $("pProfit").className = classFor(me.profitPct);
-  $("pRank").textContent = me.rank > 0 ? `#${me.rank}` : "—";
+  $("pStock").textContent = money(state.stockCents);
+  $("pEquity").textContent = money(state.equityCents);
+  $("pProfit").textContent = pct(state.profitPct);
+  $("pProfit").className = classFor(state.profitPct);
+  $("pWeek").textContent = pct(state.weekPct);
+  $("pWeek").className = classFor(state.weekPct);
+  $("pRank").textContent = state.rank > 0 ? "#" + state.rank : "—";
   $("pTrades").textContent = String(player.tradesCount || 0);
+  $("pBase").textContent = money(player.baseCents || 10000);
 
-  $("hideToggle").classList.toggle("on", Boolean(player.hidden));
-  $("hideToggle").setAttribute("aria-checked", player.hidden ? "true" : "false");
+  const done = state.quests.filter((quest) => quest.done).length;
+  const friends = state.referral ? state.referral.rewarded : 0;
+  const badges = [];
+  if (done) badges.push("Задания: " + done + "/" + (state.quests.length || 6));
+  if (state.rank > 0) badges.push("Место #" + state.rank);
+  if (friends) badges.push("Друзей: " + friends);
+  if (player.tradesCount > 0) badges.push("Сделок: " + player.tradesCount);
+  $("profileBadges").innerHTML = badges.length
+    ? badges.map((badge) => `<span class="badge-pill">${escapeHtml(badge)}</span>`).join("")
+    : `<span class="badge-pill">Новичок</span>`;
+
+  const toggle = $("hideToggle");
+  toggle.classList.toggle("on", Boolean(player.hidden));
+  toggle.setAttribute("aria-checked", player.hidden ? "true" : "false");
+
+  renderCosmetics();
+  applyLook();
+}
+
+function applyLook() {
+  if (!state.player) return;
+  const frame = state.player.frame || "default";
+  const glow = state.player.glow || "default";
+  const frameClasses = ["frame-default", "frame-neon", "frame-gold", "frame-ice"];
+  const glowClasses = ["glow-default", "glow-green", "glow-blue", "glow-violet", "glow-sunset"];
+
+  ["profileCard", "meCard"].forEach((id) => {
+    const el = $(id);
+    if (!el) return;
+    el.classList.remove(...frameClasses, ...glowClasses);
+    el.classList.add("frame-" + frame, "glow-" + glow);
+  });
+}
+
+const FRAME_LABEL = { default: "Базовая", neon: "Неон", gold: "Золото", ice: "Лёд" };
+const GLOW_LABEL = { default: "Без свечения", green: "Зелёное", blue: "Синее", violet: "Фиолетовое", sunset: "Закат" };
+
+function renderCosmetics() {
+  if (!state.player) return;
+  const frames = ["default", "neon", "gold", "ice"];
+  const glows = ["default", "green", "blue", "violet", "sunset"];
+  const ownedFrames = state.cosmetics.frames || ["default"];
+  const ownedGlows = state.cosmetics.glows || ["default"];
+
+  const frameRow = $("frameRow");
+  const animate = rowAnimated(frameRow);
+  frameRow.innerHTML = frames
+    .map((value) => {
+      const owned = ownedFrames.includes(value);
+      const active = (state.player.frame || "default") === value;
+      return `<button class="cosmetic${active ? " active" : ""}${owned ? "" : " locked"}${animate}" type="button" data-frame="${value}" ${owned ? "" : "data-locked=\"1\""}>
+        <span class="swatch f-${value}"></span>${FRAME_LABEL[value] || value}${owned ? "" : " 🔒"}
+      </button>`;
+    })
+    .join("");
+  settleRows(frameRow);
+
+  const glowRow = $("glowRow");
+  const animateGlow = rowAnimated(glowRow);
+  glowRow.innerHTML = glows
+    .map((value) => {
+      const owned = ownedGlows.includes(value);
+      const active = (state.player.glow || "default") === value;
+      return `<button class="cosmetic${active ? " active" : ""}${owned ? "" : " locked"}${animateGlow}" type="button" data-glow="${value}" ${owned ? "" : "data-locked=\"1\""}>
+        <span class="swatch g-${value}"></span>${GLOW_LABEL[value] || value}${owned ? "" : " 🔒"}
+      </button>`;
+    })
+    .join("");
+  settleRows(glowRow);
+}
+
+function renderMore() {
+  if (!state.player) return;
+  const initial = (state.player.name || "?").slice(0, 1).toUpperCase();
+  $("meAvatar").textContent = initial;
+  $("meName").textContent = state.player.name;
+  $("meMeta").textContent =
+    "Капитал " + money(state.equityCents) + " · " +
+    (state.player.tradesCount || 0) + " " + plural(state.player.tradesCount || 0, "сделка", "сделки", "сделок");
+  $("meRank").textContent = state.rank > 0 ? "#" + state.rank : "—";
+  applyLook();
+}
+
+function renderShop() {
+  if (!state.player) return;
+  $("shopCash").textContent = money(state.player.cashCents);
+}
+
+function renderFriends() {
+  if (!state.referral) {
+    if (state.player) {
+      $("refCode").textContent = state.player.refCode || "······";
+    }
+    return;
+  }
+  const ref = state.referral;
+  $("refCode").textContent = ref.code || "······";
+  const link = ref.appLink || ref.link || "";
+  $("refLink").textContent = link || "Ссылка появится после создания профиля";
+  $("refInvited").textContent = String(ref.invited || 0);
+  $("refRewarded").textContent = String(ref.rewarded || 0);
+  $("refEarned").textContent = money(ref.earnedCents || 0);
+  $("refBonus").textContent = money(ref.bonusCents || 2500);
+}
+
+function renderQuests() {
+  const list = $("questList");
+  if (!list) return;
+  const done = state.quests.filter((quest) => quest.done).length;
+  $("questHint").textContent = done + " из " + (state.quests.length || 6);
+  const animate = rowAnimated(list);
+  list.innerHTML = state.quests
+    .map((quest, index) => {
+      const target = Number(quest.target) || 1;
+      const progress = Math.max(0, Math.min(target, Number(quest.progress) || 0));
+      const percent = target > 0 ? (progress / target) * 100 : 0;
+      const isPct = quest.code.indexOf("profit") === 0;
+      const progressText = isPct
+        ? nfPct.format(progress) + " / " + nfPct.format(target) + "%"
+        : qtyText(progress) + " / " + qtyText(target);
+      const reward = quest.reward && quest.reward.kind === "frame"
+        ? "Рамка «" + (FRAME_LABEL[quest.reward.value] || quest.reward.value) + "»"
+        : "Свечение «" + (GLOW_LABEL[quest.reward ? quest.reward.value : ""] || "особое") + "»";
+      return `
+        <div class="quest${quest.done ? " done" : ""}${animate}" style="--i:${index}">
+          <div class="quest-top">
+            <span class="quest-title">${escapeHtml(quest.title)}</span>
+            <span class="quest-reward">${escapeHtml(reward)}</span>
+          </div>
+          <div class="quest-bar"><i style="width:${percent > 0 ? Math.max(4, percent) : 0}%"></i></div>
+          <div class="quest-foot">
+            <span>${quest.done ? "Награда получена" : "Прогресс"}</span>
+            <span class="${quest.done ? "ok" : ""}">${quest.done ? "готово" : escapeHtml(progressText)}</span>
+          </div>
+        </div>`;
+    })
+    .join("");
+  settleRows(list);
+}
+
+function renderFavorites() {
+  const list = $("favoriteList");
+  if (!list) return;
+  const assets = state.assets.filter((asset) => state.favorites.includes(asset.symbol));
+  $("favoriteEmpty").hidden = assets.length > 0;
+  const animate = rowAnimated(list);
+  list.innerHTML = assets.map((asset, index) => assetRow(asset, index, animate)).join("");
+  settleRows(list);
 }
 
 function renderLeaders() {
-  const hint = $("leadersHint");
   const list = $("leaderList");
+  if (!list) return;
   const kind = state.leaderKind;
 
-  document.querySelectorAll("#leadSeg button").forEach((button) => {
+  document.querySelectorAll("#leaderSeg button").forEach((button) => {
     const active = button.dataset.kind === kind;
     button.classList.toggle("active", active);
     button.setAttribute("aria-selected", active ? "true" : "false");
   });
 
-  hint.textContent = kind === "balance" ? "топ-10 по капиталу" : "топ-10 по прибыли";
+  $("leadersHint").textContent = state.playersCount
+    ? "топ-10 · " + state.playersCount + " " + plural(state.playersCount, "игрок", "игрока", "игроков")
+    : "топ-10";
 
   if (!state.leaders) {
-    list.innerHTML = `<div class="row skeleton"><span class="row-main"><b>Загружаем рейтинг…</b><span class="row-sub">Это займёт секунду</span></span></div>`;
+    list.innerHTML = `<div class="skeleton"></div><div class="skeleton"></div><div class="skeleton"></div>`;
     $("youCard").innerHTML = "";
     return;
   }
 
-  const rows = (kind === "balance" ? state.leaders.balance : state.leaders.traders) || [];
+  const rows = state.leaders[kind] || [];
   if (!rows.length) {
     list.innerHTML = `<div class="empty"><div class="empty-title">Пока никого нет</div><div class="empty-sub">Станьте первым в рейтинге.</div></div>`;
   } else {
     list.innerHTML = rows
       .map((row, index) => {
-        const value = kind === "balance" ? money(row.equityCents) : pct(row.profitPct);
+        const value = kind === "balance" ? money(row.equityCents) : kind === "weekly" ? pct(row.weekPct) : pct(row.profitPct);
         return `
-          <div class="lead-row ${row.me ? "me" : ""}">
+          <div class="lead-row${row.me ? " me" : ""}" style="--i:${index}">
             <span class="rank">${index + 1}</span>
             <span class="lead-name">${escapeHtml(row.name)}${row.me ? '<i class="tag">вы</i>' : ""}</span>
             <span class="lead-value">${value}</span>
@@ -563,16 +1063,17 @@ function renderLeaders() {
 
   const you = state.leaders.you;
   if (you) {
-    const rank = kind === "balance" ? you.balanceRank : you.traderRank;
+    const rank = kind === "balance" ? you.balanceRank : kind === "weekly" ? you.weekRank : you.profitRank;
+    const value = kind === "balance" ? money(you.equityCents) : kind === "weekly" ? pct(you.weekPct) : pct(you.profitPct);
     $("youCard").innerHTML = `
       <div class="card you">
         <div class="you-left">
           <span class="label">Ваше место</span>
-          <b>${rank > 0 ? `#${rank}` : "—"}</b>
+          <b>${rank > 0 ? "#" + rank : "—"}</b>
         </div>
         <div class="you-right">
-          <b>${money(you.equityCents)}</b>
-          <span class="${classFor(you.profitPct)}">${pct(you.profitPct)}</span>
+          <b>${value}</b>
+          <span class="${classFor(kind === "weekly" ? you.weekPct : you.profitPct)}">${kind === "balance" ? pct(you.profitPct) : money(you.equityCents)}</span>
         </div>
       </div>`;
   } else {
@@ -583,95 +1084,110 @@ function renderLeaders() {
   }
 }
 
-/* ---------- trade sheet ---------- */
-
-function isSheetOpen() {
-  return $("sheet").classList.contains("open");
+function renderAll() {
+  if (!state.player) return;
+  renderHero();
+  renderMarket();
+  renderPortfolio();
+  renderProfile();
+  renderMore();
+  renderShop();
+  renderFriends();
+  renderQuests();
+  renderFavorites();
+  if (state.active === "leaders") renderLeaders();
+  if (state.sheet.open) renderSheet();
 }
 
-function isRenameOpen() {
-  return $("renameSheet").classList.contains("open");
+/* ---------------- trade sheet ---------------- */
+
+function isSheetOpen() {
+  return $("tradeSheet").classList.contains("open");
+}
+
+function isNameOpen() {
+  return $("nameSheet").classList.contains("open");
 }
 
 function syncBackButton() {
   if (!tg || !tg.BackButton) return;
   try {
-    if (isSheetOpen() || isRenameOpen()) tg.BackButton.show();
+    if (isSheetOpen() || isNameOpen() || isSub(state.active)) tg.BackButton.show();
     else tg.BackButton.hide();
   } catch (error) {}
 }
 
 function lockBody() {
-  document.body.classList.toggle("sheet-open", isSheetOpen() || isRenameOpen());
-  $("backdrop").classList.toggle("show", isSheetOpen() || isRenameOpen());
+  const open = isSheetOpen() || isNameOpen();
+  document.body.classList.toggle("sheet-open", open);
+  $("sheetBackdrop").classList.toggle("show", open);
 }
 
 function openSheet(symbol) {
-  const asset = state.engine && state.engine.assets[state.engine.index.get(symbol)];
+  const asset = state.assetMap[symbol];
   if (!asset) return;
 
+  state.sheet.open = true;
   state.sheet.symbol = symbol;
   state.sheet.side = "buy";
-  state.sheet.controlsKey = "";
+  state.sheet.period = "1D";
+  state.sheet.points = [];
+  state.sheet.unavailable = false;
+  state.sheet.token += 1;
   $("amountInput").value = "";
+  $("tradeError").hidden = true;
 
-  const sheet = $("sheet");
+  syncPeriodButtons("sheetPeriods", "1D");
+  const sheet = $("tradeSheet");
   sheet.classList.add("open");
   sheet.setAttribute("aria-hidden", "false");
+  sheet.scrollTop = 0;
   lockBody();
   syncBackButton();
-  renderSheet(true);
+  renderSheet();
+  charts.sheet && charts.sheet.refresh();
+  loadSheetHistory();
+  haptic("light");
 }
 
 function closeSheet() {
-  const sheet = $("sheet");
+  const sheet = $("tradeSheet");
   sheet.classList.remove("open");
   sheet.setAttribute("aria-hidden", "true");
-  state.sheet.symbol = null;
-  state.sheet.controlsKey = "";
+  state.sheet.open = false;
+  state.sheet.symbol = "";
+  state.sheet.token += 1;
+  $("tradeError").hidden = true;
   lockBody();
   syncBackButton();
 }
 
-function sheetControlsKey() {
-  return state.sheet.symbol + ":" + state.sheet.side;
-}
-
-function renderSheet(forceControls) {
+function renderSheet() {
+  if (!state.sheet.open) return;
   const symbol = state.sheet.symbol;
-  if (!symbol || !state.engine) return;
-
-  const index = state.engine.index.get(symbol);
-  const asset = state.engine.assets[index];
-  const price = state.prices[symbol] || asset.baseCents;
-  const change = changePct(symbol, 12);
+  const asset = state.assetMap[symbol];
+  if (!asset) return;
+  const quote = quoteFor(symbol);
+  const price = quote && quote.priceCents ? quote.priceCents : null;
+  const change = quote ? Number(quote.changePct) || 0 : 0;
   const tone = classFor(change);
 
   $("sheetMark").textContent = symbol.slice(0, 1);
   $("sheetName").textContent = asset.name;
-  $("sheetMeta").textContent = `${symbol} · ${asset.sector}`;
-  $("sheetPrice").textContent = money(price);
-
+  $("sheetMeta").textContent = symbol + " · " + asset.sector;
+  $("sheetPrice").textContent = price ? money(price) : "—";
   const delta = $("sheetDelta");
-  delta.textContent = pct(change);
+  delta.textContent = price ? pct(change) : "нет цены";
   delta.className = "delta " + tone;
-
-  const chart = document.querySelector(".sheet-chart");
-  if (chart) chart.classList.toggle("down", change < 0);
-
-  const values = state.engine.history(symbol, state.step, 40);
-  $("sheetPath").setAttribute("d", linePath(values, 300, 90, 4));
-  $("sheetArea").setAttribute("d", areaPath(values, 300, 90, 4));
 
   const holding = holdingFor(symbol);
   const position = $("sheetPos");
   if (holding && holding.qty > 0) {
-    const pnlTone = classFor(holding.pnlCents);
     position.innerHTML = `
-      <span>У вас <b>${qtyText(holding.qty)}</b> шт.</span>
-      <span>${money(holding.valueCents)} · <i class="${pnlTone}">${pct(holding.pnlPct)}</i></span>`;
+      <span>У вас <b>${qtyText(holding.qty)}</b> ${escapeHtml(symbol)}</span>
+      <span>${money(holding.valueCents)} · <i class="${classFor(holding.pnlPct)}">${pct(holding.pnlPct)}</i></span>`;
   } else {
-    position.innerHTML = `<span>У вас нет этой бумаги.</span>`;
+    position.innerHTML = `<span>У вас нет этого актива.</span>`;
   }
 
   document.querySelectorAll("#sideTabs button").forEach((button) => {
@@ -683,86 +1199,115 @@ function renderSheet(forceControls) {
   $("amountPrefix").textContent = state.sheet.side === "buy" ? "$" : "шт";
   $("amountInput").setAttribute(
     "aria-label",
-    state.sheet.side === "buy" ? "Сумма покупки в долларах" : "Количество бумаг для продажи"
+    state.sheet.side === "buy" ? "Сумма покупки в долларах" : "Количество актива для продажи"
   );
 
-  const key = sheetControlsKey();
-  if (forceControls || state.sheet.controlsKey !== key) {
-    state.sheet.controlsKey = key;
-    buildChips(holding);
-  }
+  buildChips(holding);
+  updateAction();
+}
 
-  updateAction(holding);
+function tradeBlockReason() {
+  const quote = quoteFor(state.sheet.symbol);
+  if (!quote || !quote.priceCents) return "Цена сейчас недоступна";
+  if (quote.kind === "stock" && quote.marketOpen === false) return "Рынок закрыт";
+  if (quote.tradable === false) return "Сделки недоступны";
+  return "";
 }
 
 function buildChips(holding) {
   const chips = $("chips");
   if (state.sheet.side === "buy") {
-    const cash = state.me.player.cashCents;
-    const presets = [1000, 2500, 5000, 10000].filter((value) => value <= cash);
-    let html = presets
+    const cash = Number(state.player && state.player.cashCents) || 0;
+    const values = [1000, 2500, 5000, 10000].filter((value) => value <= cash);
+    let html = values
       .map((value) => `<button class="chip" data-amount="${value}" type="button">$${value / 100}</button>`)
       .join("");
-    if (cash >= 100) {
-      html += `<button class="chip" data-amount="${cash}" type="button">Макс</button>`;
-    }
+    if (cash >= 100) html += `<button class="chip" data-amount="${cash}" type="button">Макс</button>`;
     chips.innerHTML = html;
-  } else {
+  } else if (holding && holding.qty > 0) {
     chips.innerHTML = [25, 50, 100]
       .map((part) => `<button class="chip" data-part="${part}" type="button">${part}%</button>`)
       .join("");
+  } else {
+    chips.innerHTML = "";
   }
 }
 
-function updateAction(holding) {
+function updateAction() {
   const input = $("amountInput");
   const button = $("tradeBtn");
+  const error = $("tradeError");
+  const estimate = $("estimate");
+  if (!state.player) return;
+
+  const symbol = state.sheet.symbol;
+  const quote = quoteFor(symbol);
+  const price = quote && quote.priceCents ? quote.priceCents : 0;
+  const holding = holdingFor(symbol);
   const side = state.sheet.side;
+  const blocked = tradeBlockReason();
   const hasHolding = Boolean(holding && holding.qty > 0);
 
-  if (!state.me) {
-    button.disabled = true;
-    return;
-  }
+  error.hidden = true;
 
   if (side === "buy") {
     const amount = Math.round(parseNumber(input.value) * 100);
-    const cash = state.me.player.cashCents;
-    button.textContent = amount >= 100 ? `Купить на ${money(amount)}` : "Купить";
-    button.disabled = state.busy || cash < 100;
-    if (cash < 100) button.textContent = "Недостаточно денег";
+    const cash = Number(state.player.cashCents) || 0;
+    button.textContent = amount >= 100 ? "Купить на " + money(amount) : "Купить";
+    button.disabled = state.busy || blocked || cash < 100 || !(amount >= 100);
+    if (blocked) button.textContent = blocked;
+    else if (cash < 100) button.textContent = "Недостаточно денег";
+    if (price > 0 && amount >= 100) {
+      estimate.innerHTML = `Получите ≈ <b>${qtyText(amount / price)} ${escapeHtml(symbol)}</b> по ${money(price)}`;
+    } else {
+      estimate.innerHTML = `Мин. сумма — <b>$1</b>. Цена: <b>${price ? money(price) : "—"}</b>`;
+    }
   } else {
-    const qty = parseNumber(input.value);
-    button.textContent =
-      Number.isFinite(qty) && qty > 0 ? `Продать ${qtyText(qty)}` : "Продать всё";
-    button.disabled = state.busy || !hasHolding;
-    if (!hasHolding) button.textContent = "Нет бумаг";
+    const typed = parseNumber(input.value);
+    const qty = Number.isFinite(typed) && typed > 0 ? Math.min(typed, holding ? holding.qty : 0) : holding ? holding.qty : 0;
+    button.textContent = qty > 0 ? "Продать " + qtyText(qty) : "Продать всё";
+    button.disabled = state.busy || blocked || !hasHolding;
+    if (blocked) button.textContent = blocked;
+    else if (!hasHolding) button.textContent = "Нет актива";
+    if (qty > 0 && price > 0) {
+      estimate.innerHTML = `Получите ≈ <b>${money(qty * price)}</b> · ${qtyText(qty)} ${escapeHtml(symbol)}`;
+    } else {
+      estimate.innerHTML = `Укажите количество или выберите <b>100%</b>.`;
+    }
   }
 }
 
 async function executeTrade() {
-  if (state.busy || !state.me) return;
-
+  if (state.busy || !state.player || !state.sheet.open) return;
   const symbol = state.sheet.symbol;
-  if (!symbol) return;
-  const holding = holdingFor(symbol);
   const side = state.sheet.side;
+  const quote = quoteFor(symbol);
+  if (!quote || !quote.priceCents) {
+    showTradeError("Цена сейчас недоступна");
+    return;
+  }
+  const blocked = tradeBlockReason();
+  if (blocked) {
+    showTradeError(blocked);
+    return;
+  }
 
+  const holding = holdingFor(symbol);
   let body;
   if (side === "buy") {
     const amount = Math.round(parseNumber($("amountInput").value) * 100);
-    if (!Number.isFinite(amount) || amount < 100) {
-      toast("Введите сумму от $1", "bad");
+    if (!(amount >= 100)) {
+      showTradeError("Введите сумму от $1");
       return;
     }
-    if (amount > state.me.player.cashCents) {
-      toast("Недостаточно денег", "bad");
+    if (amount > state.player.cashCents) {
+      showTradeError("Недостаточно денег");
       return;
     }
     body = { symbol, side: "buy", amountCents: amount };
   } else {
     if (!holding || holding.qty <= 0) {
-      toast("Этих бумаг у вас нет", "bad");
+      showTradeError("Этого актива у вас нет");
       return;
     }
     const typed = parseNumber($("amountInput").value);
@@ -770,40 +1315,203 @@ async function executeTrade() {
     body = { symbol, side: "sell", qty };
   }
 
+  const beforeQuests = new Set(state.quests.filter((quest) => quest.done).map((quest) => quest.code));
+  const profit = side === "sell" && holding
+    ? Math.round(body.qty * quote.priceCents) > Math.round(body.qty * holding.avgPriceCents)
+    : false;
+
   state.busy = true;
-  updateAction(holding);
+  $("tradeError").hidden = true;
+  updateAction();
   try {
-    const data = await api("/api/trade", body);
+    const data = await api("/api/v2/trade", body);
+    state.tradesLoaded = false;
     applyState(data);
-    state.historyLoaded = false;
-    if (state.active === "portfolio") loadHistory();
+    if (state.active === "portfolio") loadTrades();
+    loadEquity(true);
+    if (state.portfolio.points.length) loadPortfolio(true);
 
     const trade = data.trade || {};
     const done = side === "buy"
-      ? `Куплено ${qtyText(trade.qty)} ${symbol} за ${money(trade.amountCents)}`
-      : `Продано ${qtyText(trade.qty)} ${symbol} за ${money(trade.amountCents)}`;
+      ? "Куплено " + qtyText(trade.qty) + " " + symbol + " за " + money(trade.amountCents)
+      : "Продано " + qtyText(trade.qty) + " " + symbol + " за " + money(trade.amountCents);
     toast(done, "ok");
     haptic("success");
+    if (profit) celebrate();
+
+    const unlocked = (data.quests || []).filter((quest) => quest.done && !beforeQuests.has(quest.code));
+    if (unlocked.length) {
+      setTimeout(() => toast("Задание выполнено: " + unlocked[0].title, "ok"), 1100);
+    }
+
+    $("amountInput").value = "";
+    renderSheet();
   } catch (error) {
-    toast(errorText(error), "bad");
+    showTradeError(errorText(error));
     haptic("error");
   } finally {
     state.busy = false;
-    renderSheet();
+    if (state.sheet.open) updateAction();
   }
 }
 
-/* ---------- leaders / history ---------- */
+function showTradeError(text) {
+  const box = $("tradeError");
+  box.textContent = text;
+  box.hidden = false;
+}
+
+/* ---------------- data loading ---------------- */
+
+async function sync(silent) {
+  if (state.syncing) return;
+  if (!initData()) {
+    showBootError(
+      "Откройте игру через Telegram",
+      "Кнопка «Играть» в боте откроет приложение с доступом к вашему профилю.",
+      false
+    );
+    return;
+  }
+
+  state.syncing = true;
+  try {
+    const data = await api("/api/v2/state", {});
+    applyState(data);
+    state.lastSync = Date.now();
+    if (!state.equity.points.length) loadEquity();
+    if (!state.tradesLoaded && state.active === "portfolio") loadTrades();
+  } catch (error) {
+    if (!state.ready) {
+      showBootError(errorText(error), "Проверьте интернет и попробуйте снова.", true);
+    } else {
+      showOffline();
+      if (!silent) toast(errorText(error), "bad");
+    }
+  } finally {
+    state.syncing = false;
+  }
+}
+
+async function loadMarket(silent) {
+  if (!state.ready) return;
+  try {
+    const data = await api("/api/v2/market", {});
+    applyQuotes(data);
+    hideOffline();
+  } catch (error) {
+    if (!silent) showOffline();
+  }
+}
+
+async function loadEquity(force) {
+  if (!state.ready) return;
+  if (!force && state.equity.points.length) return;
+  const token = ++state.equity.token;
+  state.equity.loading = true;
+  charts.equity && charts.equity.setLoading(true);
+  try {
+    const data = await api("/api/v2/equity", { period: state.equity.period });
+    if (token !== state.equity.token) return;
+    state.equity.points = data.points || [];
+    state.equity.flat = Boolean(data.flat);
+    if (typeof data.equityCents === "number") state.equityCents = data.equityCents;
+    charts.equity && charts.equity.setData(state.equity.points, state.equity.period, "accent");
+    if (!state.equity.points.length) charts.equity && charts.equity.setEmpty("История капитала пока недоступна");
+  } catch (error) {
+    if (token !== state.equity.token) return;
+    charts.equity && charts.equity.setEmpty("Не удалось загрузить историю");
+  } finally {
+    if (token === state.equity.token) {
+      state.equity.loading = false;
+      charts.equity && charts.equity.setLoading(false);
+    }
+  }
+}
+
+async function loadPortfolio(force) {
+  if (!state.ready) return;
+  if (!force && state.portfolio.points.length) return;
+  const token = ++state.portfolio.token;
+  state.portfolio.loading = true;
+  charts.portfolio && charts.portfolio.setLoading(true);
+  try {
+    const data = await api("/api/v2/equity", { period: state.portfolio.period });
+    if (token !== state.portfolio.token) return;
+    state.portfolio.points = data.points || [];
+    state.portfolio.flat = Boolean(data.flat);
+    charts.portfolio && charts.portfolio.setData(state.portfolio.points, state.portfolio.period, "accent");
+    if (!state.portfolio.points.length) charts.portfolio && charts.portfolio.setEmpty("История пока недоступна");
+  } catch (error) {
+    if (token !== state.portfolio.token) return;
+    charts.portfolio && charts.portfolio.setEmpty("Не удалось загрузить историю");
+  } finally {
+    if (token === state.portfolio.token) {
+      state.portfolio.loading = false;
+      charts.portfolio && charts.portfolio.setLoading(false);
+    }
+  }
+}
+
+async function loadSheetHistory(force) {
+  if (!state.sheet.open) return;
+  if (!force && state.sheet.points.length) return;
+  const token = ++state.sheet.token;
+  const symbol = state.sheet.symbol;
+  const period = state.sheet.period;
+  state.sheet.loading = true;
+  state.sheet.unavailable = false;
+  charts.sheet && charts.sheet.setLoading(true);
+  if (charts.sheet && charts.sheet.tip) charts.sheet.tip.classList.remove("show");
+  try {
+    const data = await api("/api/v2/history", { symbol, period });
+    if (token !== state.sheet.token || symbol !== state.sheet.symbol || period !== state.sheet.period) return;
+    const points = data.points || [];
+    state.sheet.points = points;
+    state.sheet.unavailable = !points.length;
+    charts.sheet && charts.sheet.setData(points, period, "auto");
+    if (!points.length) {
+      charts.sheet && charts.sheet.setEmpty(data.unavailable ? "Данные по этому активу недоступны" : "Нет данных за этот период");
+    }
+  } catch (error) {
+    if (token !== state.sheet.token) return;
+    state.sheet.unavailable = true;
+    charts.sheet && charts.sheet.setEmpty("Не удалось загрузить график");
+  } finally {
+    if (token === state.sheet.token) {
+      state.sheet.loading = false;
+      charts.sheet && charts.sheet.setLoading(false);
+    }
+  }
+}
+
+async function loadTrades() {
+  if (!state.ready || state.tradesBusy) return;
+  state.tradesBusy = true;
+  try {
+    const data = await api("/api/v2/trades", { limit: 20 });
+    state.trades = data.trades || [];
+    state.tradesLoaded = true;
+    renderTrades();
+  } catch (error) {
+    state.trades = [];
+  } finally {
+    state.tradesBusy = false;
+  }
+}
 
 async function loadLeaders(force) {
-  if (!state.me || state.leadersBusy) return;
-  if (!force && Date.now() - state.leadersAt < 15000) return;
-
+  if (!state.ready || state.leadersBusy) return;
+  if (!force && state.leaders && Date.now() - state.leadersAt < LEADERS_TTL) {
+    renderLeaders();
+    return;
+  }
   state.leadersBusy = true;
   try {
-    const data = await api("/api/leaders", {});
+    const data = await api("/api/v2/leaders", {});
     state.leaders = data;
     state.leadersAt = Date.now();
+    if (typeof data.playersCount === "number") state.playersCount = data.playersCount;
     renderLeaders();
   } catch (error) {
     if (state.active === "leaders") toast(errorText(error), "bad");
@@ -812,60 +1520,83 @@ async function loadLeaders(force) {
   }
 }
 
-async function loadHistory() {
-  if (!state.me) return;
+async function loadReferral() {
+  if (!state.ready) return;
   try {
-    const data = await api("/api/history", { limit: 12 });
-    state.history = Array.isArray(data.trades) ? data.trades : [];
-    state.historyLoaded = true;
-    renderHistory();
-  } catch (error) {
-    state.history = [];
-    renderHistory();
-  }
+    const data = await api("/api/v2/referral", {});
+    state.referral = {
+      code: data.code,
+      link: data.link,
+      appLink: data.appLink,
+      invited: data.invited,
+      rewarded: data.rewarded,
+      earnedCents: data.earnedCents,
+      bonusCents: data.bonusCents
+    };
+    renderFriends();
+  } catch (error) {}
 }
 
-/* ---------- settings ---------- */
+async function loadQuests() {
+  if (!state.ready) return;
+  try {
+    const data = await api("/api/v2/quests", {});
+    if (Array.isArray(data.quests)) state.quests = data.quests;
+    if (data.cosmetics) state.cosmetics = data.cosmetics;
+    renderQuests();
+    renderProfile();
+  } catch (error) {}
+}
 
-async function toggleHidden() {
-  if (state.busy || !state.me) return;
-  const next = !state.me.player.hidden;
+/* ---------------- settings ---------------- */
+
+async function saveSettings(patch, successText) {
+  if (state.busy || !state.player) return false;
   state.busy = true;
   try {
-    const data = await api("/api/settings", { hidden: next });
+    const data = await api("/api/v2/settings", patch);
     applyState(data);
     state.leaders = null;
     state.leadersAt = 0;
     if (state.active === "leaders") loadLeaders(true);
-    toast(next ? "Вы скрыты из рейтинга" : "Вас снова видно в рейтинге", "ok");
+    if (successText) toast(successText, "ok");
+    haptic("success");
+    return true;
   } catch (error) {
     toast(errorText(error), "bad");
+    haptic("error");
+    return false;
   } finally {
     state.busy = false;
   }
 }
 
-function openRename() {
-  if (!state.me) return;
-  $("nameInput").value = state.me.player.name;
-  $("renameSheet").classList.add("open");
-  $("renameSheet").setAttribute("aria-hidden", "false");
+async function toggleHidden() {
+  if (!state.player) return;
+  const next = !state.player.hidden;
+  await saveSettings({ hidden: next }, next ? "Вы скрыты из рейтинга" : "Вас снова видно в рейтинге");
+}
+
+function openName() {
+  if (!state.player) return;
+  $("nameInput").value = state.player.name;
+  $("nameSheet").classList.add("open");
+  $("nameSheet").setAttribute("aria-hidden", "false");
   lockBody();
   syncBackButton();
   setTimeout(() => $("nameInput").focus(), 180);
 }
 
-function closeRename() {
-  $("renameSheet").classList.remove("open");
-  $("renameSheet").setAttribute("aria-hidden", "true");
+function closeName() {
+  $("nameSheet").classList.remove("open");
+  $("nameSheet").setAttribute("aria-hidden", "true");
   lockBody();
   syncBackButton();
 }
 
 async function saveName() {
-  if (state.busy || !state.me) return;
+  if (state.busy || !state.player) return;
   const name = $("nameInput").value.trim().replace(/\s+/g, " ");
-
   if (name.length < 2) {
     toast("Имя короче 2 символов", "bad");
     return;
@@ -874,23 +1605,45 @@ async function saveName() {
     toast("Имя длиннее 24 символов", "bad");
     return;
   }
+  const ok = await saveSettings({ displayName: name }, "Имя сохранено");
+  if (ok) closeName();
+}
 
-  state.busy = true;
+async function toggleFavorite(symbol, on) {
+  if (!state.ready || state.busy) return;
+  const previous = state.favorites.slice();
+  state.favorites = on
+    ? Array.from(new Set(previous.concat(symbol)))
+    : previous.filter((item) => item !== symbol);
+  renderMarket();
+  renderFavorites();
+  if (state.sheet.open) renderSheet();
+  haptic("light");
+
   try {
-    const data = await api("/api/settings", { displayName: name });
-    applyState(data);
-    state.leaders = null;
-    state.leadersAt = 0;
-    closeRename();
-    toast("Имя сохранено", "ok");
+    const data = await api("/api/v2/favorites", { symbol, on });
+    state.favorites = data.favorites || state.favorites;
+    renderMarket();
+    renderFavorites();
   } catch (error) {
+    state.favorites = previous;
+    renderMarket();
+    renderFavorites();
     toast(errorText(error), "bad");
-  } finally {
-    state.busy = false;
   }
 }
 
-/* ---------- navigation ---------- */
+/* ---------------- navigation ---------------- */
+
+function syncPeriodButtons(id, period) {
+  const box = $(id);
+  if (!box) return;
+  box.querySelectorAll("button").forEach((button) => {
+    const active = button.dataset.period === period;
+    button.classList.toggle("active", active);
+    button.setAttribute("aria-selected", active ? "true" : "false");
+  });
+}
 
 function go(name) {
   state.active = name;
@@ -898,28 +1651,48 @@ function go(name) {
   document.querySelectorAll(".screen").forEach((screen) => {
     screen.classList.toggle("active", screen.id === "screen-" + name);
   });
-  document.querySelectorAll(".nav button").forEach((button) => {
-    const active = button.dataset.screen === name;
+
+  const navName = isSub(name) ? "more" : name;
+  document.querySelectorAll("#nav button").forEach((button) => {
+    const active = button.dataset.screen === navName;
     button.classList.toggle("active", active);
     if (active) button.setAttribute("aria-current", "page");
     else button.removeAttribute("aria-current");
   });
 
-  window.scrollTo({ top: 0, behavior: "smooth" });
+  window.scrollTo({ top: 0, behavior: REDUCED ? "auto" : "smooth" });
   haptic("light");
+  syncBackButton();
 
-  if (name === "leaders") {
-    renderLeaders();
-    loadLeaders(false);
+  if (name === "market") {
+    renderHero();
+    renderMarket();
+    setTimeout(() => charts.equity && charts.equity.refresh(), 60);
   }
   if (name === "portfolio") {
     renderPortfolio();
-    if (!state.historyLoaded) loadHistory();
+    if (!state.tradesLoaded) loadTrades();
+    loadPortfolio();
+    setTimeout(() => charts.portfolio && charts.portfolio.refresh(), 60);
+  }
+  if (name === "leaders") {
+    renderLeaders();
+    loadLeaders();
+  }
+  if (name === "quests") {
+    renderQuests();
+    loadQuests();
   }
   if (name === "profile") renderProfile();
+  if (name === "shop") renderShop();
+  if (name === "friends") {
+    renderFriends();
+    loadReferral();
+  }
+  if (name === "favorites") renderFavorites();
 }
 
-/* ---------- toast / boot ---------- */
+/* ---------------- toast / boot / offline ---------------- */
 
 let toastTimer = null;
 
@@ -930,24 +1703,14 @@ function toast(text, kind) {
   clearTimeout(toastTimer);
   toastTimer = setTimeout(() => {
     box.className = "toast";
-  }, 2600);
-}
-
-function haptic(kind) {
-  if (!tg || !tg.HapticFeedback) return;
-  try {
-    if (kind === "success" || kind === "error") {
-      tg.HapticFeedback.notificationOccurred(kind);
-    } else {
-      tg.HapticFeedback.impactOccurred(kind || "light");
-    }
-  } catch (error) {}
+  }, 2800);
 }
 
 function showBootError(title, text, retry) {
   $("bootTitle").textContent = title;
   $("bootText").textContent = text || "";
   $("bootRetry").hidden = !retry;
+  $("bootBot").hidden = false;
   $("boot").classList.remove("hidden");
 }
 
@@ -955,95 +1718,260 @@ function hideBoot() {
   $("boot").classList.add("hidden");
 }
 
-/* ---------- sync ---------- */
+function showOffline() {
+  $("offlineBanner").hidden = false;
+}
 
-let syncBusy = false;
+function hideOffline() {
+  $("offlineBanner").hidden = true;
+}
 
-async function sync(silent) {
-  if (syncBusy) return;
-  syncBusy = true;
+/* ---------------- effects ---------------- */
 
-  if (!initData()) {
-    showBootError(
-      "Откройте игру через Telegram",
-      "Кнопка «Играть» в боте откроет приложение с доступом к вашему профилю.",
-      false
-    );
-    syncBusy = false;
-    return;
+function celebrate() {
+  if (REDUCED) return;
+  const flash = $("flash");
+  flash.classList.remove("bad");
+  flash.classList.add("play");
+  setTimeout(() => flash.classList.remove("play"), 750);
+
+  const canvas = $("confetti");
+  if (!canvas) return;
+  const dpr = Math.min(window.devicePixelRatio || 1, 2);
+  const width = window.innerWidth;
+  const height = window.innerHeight;
+  canvas.width = width * dpr;
+  canvas.height = height * dpr;
+  const ctx = canvas.getContext("2d");
+  if (!ctx) return;
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+
+  const colors = ["#35e0c0", "#8affdf", "#ffd76a", "#61a8ff", "#a68cff", "#3ce08d"];
+  const particles = [];
+  for (let i = 0; i < 90; i += 1) {
+    const angle = (-Math.PI / 2) + (Math.random() - 0.5) * 2.4;
+    const speed = 5 + Math.random() * 10;
+    particles.push({
+      x: width / 2 + (Math.random() - 0.5) * 160,
+      y: height * 0.44,
+      vx: Math.cos(angle) * speed,
+      vy: Math.sin(angle) * speed,
+      life: 1,
+      decay: 0.012 + Math.random() * 0.012,
+      size: 3 + Math.random() * 5,
+      color: colors[Math.floor(Math.random() * colors.length)],
+      rot: Math.random() * Math.PI
+    });
   }
 
+  const started = performance.now();
+  function frame(now) {
+    const elapsed = now - started;
+    ctx.clearRect(0, 0, width, height);
+    let alive = false;
+    for (const particle of particles) {
+      if (particle.life <= 0) continue;
+      alive = true;
+      particle.vy += 0.22;
+      particle.vx *= 0.992;
+      particle.x += particle.vx;
+      particle.y += particle.vy;
+      particle.rot += 0.08;
+      particle.life -= particle.decay;
+      ctx.save();
+      ctx.globalAlpha = Math.max(0, particle.life);
+      ctx.translate(particle.x, particle.y);
+      ctx.rotate(particle.rot);
+      ctx.fillStyle = particle.color;
+      ctx.fillRect(-particle.size / 2, -particle.size / 2, particle.size, particle.size * 0.55);
+      ctx.restore();
+    }
+    if (alive && elapsed < 1800) requestAnimationFrame(frame);
+    else ctx.clearRect(0, 0, width, height);
+  }
+  requestAnimationFrame(frame);
+}
+
+/* ---------------- copy / share ---------------- */
+
+async function copyText(text) {
+  if (!text) return false;
   try {
-    const data = await api("/api/me");
-    applyState(data);
-    state.historyLoaded = false;
+    await navigator.clipboard.writeText(text);
+    return true;
   } catch (error) {
-    if (!state.ready) {
-      showBootError(errorText(error), "Проверьте интернет и попробуйте снова.", true);
-    } else if (!silent) {
-      toast(errorText(error), "bad");
+    try {
+      const area = document.createElement("textarea");
+      area.value = text;
+      area.style.position = "fixed";
+      area.style.opacity = "0";
+      document.body.appendChild(area);
+      area.select();
+      const ok = document.execCommand("copy");
+      area.remove();
+      return ok;
+    } catch (err) {
+      return false;
     }
-  } finally {
-    syncBusy = false;
   }
 }
 
-function startTicker() {
-  if (state.timer) return;
-
-  state.timer = setInterval(() => {
-    if (!state.me) return;
-    recompute(false);
-    if (state.active === "leaders" && Date.now() - state.leadersAt > 25000) {
-      loadLeaders(false);
-    }
-  }, 1000);
-
-  setInterval(() => {
-    if (document.visibilityState === "visible") sync(true);
-  }, 30000);
-
-  document.addEventListener("visibilitychange", () => {
-    if (document.visibilityState === "visible") sync(true);
-  });
+async function copyRef() {
+  const link = state.referral ? state.referral.appLink || state.referral.link : "";
+  const ok = await copyText(link);
+  toast(ok ? "Ссылка скопирована" : "Не удалось скопировать. Выделите ссылку вручную.", ok ? "ok" : "bad");
+  haptic(ok ? "light" : "error");
 }
 
-/* ---------- wiring ---------- */
+function shareRef() {
+  const link = state.referral ? state.referral.appLink || state.referral.link : "";
+  if (!link) return;
+  const url = "https://t.me/share/url?url=" + encodeURIComponent(link) + "&text=" + encodeURIComponent("Заходи в SENDS — учебная биржа в Telegram");
+  if (tg && typeof tg.openTelegramLink === "function") {
+    try {
+      tg.openTelegramLink(url);
+      return;
+    } catch (error) {}
+  }
+  try {
+    window.open(url, "_blank");
+  } catch (error) {
+    copyRef();
+  }
+}
+
+function openShop() {
+  const url = "https://t.me/" + BOT_USERNAME + "?start=shop";
+  if (tg && typeof tg.openTelegramLink === "function") {
+    try {
+      tg.openTelegramLink(url);
+      return;
+    } catch (error) {}
+  }
+  try {
+    window.open(url, "_blank");
+  } catch (error) {
+    toast("Откройте @" + BOT_USERNAME + " в Telegram", "bad");
+  }
+}
+
+/* ---------------- wiring ---------------- */
 
 function wire() {
-  document.querySelectorAll(".nav button").forEach((button) => {
+  document.querySelectorAll("#nav button").forEach((button) => {
     button.addEventListener("click", () => go(button.dataset.screen));
   });
 
-  $("whoBtn").addEventListener("click", () => go("profile"));
-  $("toMarket").addEventListener("click", () => go("market"));
+  document.querySelectorAll("[data-open]").forEach((button) => {
+    button.addEventListener("click", () => go(button.dataset.open));
+  });
 
-  ["stockList", "currencyList", "holdList"].forEach((id) => {
-    $(id).addEventListener("click", (event) => {
-      const row = event.target.closest("[data-symbol]");
-      if (row) openSheet(row.dataset.symbol);
+  document.querySelectorAll("[data-back]").forEach((button) => {
+    button.addEventListener("click", () => go(button.dataset.back));
+  });
+
+  const meCard = $("meCard");
+  if (meCard) meCard.addEventListener("click", () => go("profile"));
+
+  $("toMarket").addEventListener("click", () => go("market"));
+  $("favToMarket").addEventListener("click", () => go("market"));
+
+  const assetList = $("assetList");
+  assetList.addEventListener("click", (event) => {
+    const star = event.target.closest("[data-star]");
+    if (star) {
+      event.stopPropagation();
+      const symbol = star.dataset.star;
+      toggleFavorite(symbol, !state.favorites.includes(symbol));
+      return;
+    }
+    const row = event.target.closest("[data-symbol]");
+    if (row) openSheet(row.dataset.symbol);
+  });
+  assetList.addEventListener("keydown", (event) => {
+    if (event.key !== "Enter" && event.key !== " ") return;
+    if (event.target.closest("[data-star]")) return;
+    const row = event.target.closest("[data-symbol]");
+    if (row) {
+      event.preventDefault();
+      openSheet(row.dataset.symbol);
+    }
+  });
+
+  $("holdList").addEventListener("click", (event) => {
+    const row = event.target.closest("[data-symbol]");
+    if (row) openSheet(row.dataset.symbol);
+  });
+  $("favoriteList").addEventListener("click", (event) => {
+    const star = event.target.closest("[data-star]");
+    if (star) {
+      event.stopPropagation();
+      const symbol = star.dataset.star;
+      toggleFavorite(symbol, !state.favorites.includes(symbol));
+      return;
+    }
+    const row = event.target.closest("[data-symbol]");
+    if (row) openSheet(row.dataset.symbol);
+  });
+
+  $("marketFilters").addEventListener("click", (event) => {
+    const button = event.target.closest("[data-filter]");
+    if (!button) return;
+    state.filter = button.dataset.filter;
+    haptic("light");
+    renderMarket();
+  });
+
+  const periodMap = [
+    ["equityPeriods", "equity", loadEquity],
+    ["portfolioPeriods", "portfolio", loadPortfolio]
+  ];
+  for (const [id, key, loader] of periodMap) {
+    const box = $(id);
+    if (!box) continue;
+    box.addEventListener("click", (event) => {
+      const button = event.target.closest("[data-period]");
+      if (!button) return;
+      const period = button.dataset.period;
+      if (!period || state[key].period === period) return;
+      state[key].period = period;
+      state[key].points = [];
+      syncPeriodButtons(id, period);
+      haptic("light");
+      loader(true);
     });
+  }
+
+  $("sheetPeriods").addEventListener("click", (event) => {
+    const button = event.target.closest("[data-period]");
+    if (!button) return;
+    const period = button.dataset.period;
+    if (!period || state.sheet.period === period) return;
+    state.sheet.period = period;
+    state.sheet.points = [];
+    syncPeriodButtons("sheetPeriods", period);
+    haptic("light");
+    loadSheetHistory(true);
   });
 
   $("sheetClose").addEventListener("click", closeSheet);
-  $("backdrop").addEventListener("click", () => {
-    if (isRenameOpen()) closeRename();
+  $("sheetBackdrop").addEventListener("click", () => {
+    if (isNameOpen()) closeName();
     else closeSheet();
   });
 
   document.querySelectorAll("#sideTabs button").forEach((button) => {
     button.addEventListener("click", () => {
       state.sheet.side = button.dataset.side === "sell" ? "sell" : "buy";
-      state.sheet.controlsKey = "";
       $("amountInput").value = "";
-      renderSheet(true);
+      haptic("light");
+      renderSheet();
     });
   });
 
   $("chips").addEventListener("click", (event) => {
     const chip = event.target.closest(".chip");
     if (!chip) return;
-
     const holding = holdingFor(state.sheet.symbol);
     if (chip.dataset.amount) {
       $("amountInput").value = String(Number(chip.dataset.amount) / 100);
@@ -1052,25 +1980,23 @@ function wire() {
       const qty = (holding.qty * part) / 100;
       $("amountInput").value = String(Math.round(qty * 1e6) / 1e6).replace(".", ",");
     }
-    updateAction(holding);
+    updateAction();
   });
 
-  $("amountInput").addEventListener("input", () => {
-    updateAction(holdingFor(state.sheet.symbol));
-  });
-
+  $("amountInput").addEventListener("input", updateAction);
   $("tradeBtn").addEventListener("click", executeTrade);
 
-  document.querySelectorAll("#leadSeg button").forEach((button) => {
-    button.addEventListener("click", () => {
-      state.leaderKind = button.dataset.kind === "profit" ? "profit" : "balance";
-      renderLeaders();
-    });
+  $("leaderSeg").addEventListener("click", (event) => {
+    const button = event.target.closest("[data-kind]");
+    if (!button) return;
+    state.leaderKind = button.dataset.kind;
+    renderLeaders();
+    haptic("light");
   });
 
   $("hideToggle").addEventListener("click", toggleHidden);
-  $("editName").addEventListener("click", openRename);
-  $("nameCancel").addEventListener("click", closeRename);
+  $("editName").addEventListener("click", openName);
+  $("nameCancel").addEventListener("click", closeName);
   $("nameSave").addEventListener("click", saveName);
   $("nameInput").addEventListener("keydown", (event) => {
     if (event.key === "Enter") {
@@ -1079,28 +2005,122 @@ function wire() {
     }
   });
 
-  $("bootRetry").addEventListener("click", () => {
-    showBootError("Загружаем…", "Считаем цены и проверяем профиль.", false);
+  $("frameRow").addEventListener("click", (event) => {
+    const button = event.target.closest("[data-frame]");
+    if (!button || !state.player) return;
+    if (button.dataset.locked) {
+      toast("Эта рамка откроется за задание", "bad");
+      return;
+    }
+    const value = button.dataset.frame;
+    if (value === state.player.frame) return;
+    saveSettings({ frame: value }, "Рамка применена");
+  });
+
+  $("glowRow").addEventListener("click", (event) => {
+    const button = event.target.closest("[data-glow]");
+    if (!button || !state.player) return;
+    if (button.dataset.locked) {
+      toast("Это свечение откроется за задание", "bad");
+      return;
+    }
+    const value = button.dataset.glow;
+    if (value === state.player.glow) return;
+    saveSettings({ glow: value }, "Свечение применено");
+  });
+
+  $("copyRef").addEventListener("click", copyRef);
+  $("shareRef").addEventListener("click", shareRef);
+  $("buyStars").addEventListener("click", () => {
+    haptic("light");
+    openShop();
+  });
+
+  $("refreshBtn").addEventListener("click", async () => {
+    if (state.syncing) return;
+    const button = $("refreshBtn");
+    button.classList.add("spin");
+    haptic("light");
+    await Promise.all([sync(true), loadMarket(true)]);
+    loadEquity(true);
+    if (state.active === "portfolio") loadPortfolio(true);
+    if (state.sheet.open) loadSheetHistory(true);
+    setTimeout(() => button.classList.remove("spin"), 700);
+  });
+
+  $("offlineRetry").addEventListener("click", () => {
+    hideOffline();
     sync(false);
   });
 
-  $("buyStars").addEventListener("click", () => {
-    toast("Покупка звёздами скоро откроется", "bad");
+  $("bootRetry").addEventListener("click", () => {
+    $("bootTitle").textContent = "Загружаем игру…";
+    $("bootText").textContent = "Проверяем профиль и цены.";
+    $("bootRetry").hidden = true;
+    sync(false);
   });
 
   window.addEventListener("keydown", (event) => {
     if (event.key !== "Escape") return;
-    if (isRenameOpen()) closeRename();
+    if (isNameOpen()) closeName();
     else if (isSheetOpen()) closeSheet();
+  });
+
+  if (!REDUCED) {
+    let frame = 0;
+    window.addEventListener("pointermove", (event) => {
+      if (frame) return;
+      frame = requestAnimationFrame(() => {
+        frame = 0;
+        const x = (event.clientX / window.innerWidth) * 2 - 1;
+        const y = (event.clientY / window.innerHeight) * 2 - 1;
+        const root = document.documentElement.style;
+        root.setProperty("--px", x.toFixed(3));
+        root.setProperty("--py", y.toFixed(3));
+      });
+    });
+  }
+
+  document.addEventListener("visibilitychange", () => {
+    if (document.visibilityState === "visible" && state.ready) {
+      sync(true);
+      loadMarket(true);
+    }
   });
 }
 
-/* ---------- boot ---------- */
+/* ---------------- ticker ---------------- */
+
+function startTicker() {
+  if (state.timers.length) return;
+  state.timers.push(
+    setInterval(() => {
+      if (document.visibilityState !== "visible" || !state.ready) return;
+      loadMarket(true);
+      if (Date.now() - state.lastSync > 60000) sync(true);
+    }, MARKET_MS)
+  );
+  state.timers.push(
+    setInterval(() => {
+      if (document.visibilityState !== "visible" || !state.ready) return;
+      if (state.active === "leaders" && Date.now() - state.leadersAt > LEADERS_TTL) loadLeaders(false);
+    }, 8000)
+  );
+}
+
+/* ---------------- boot ---------------- */
 
 async function boot() {
-  wire();
-  setupTelegram();
+  charts.equity = createChart($("equityCanvas"), $("equityTip"), { empty: $("equityEmpty") });
+  charts.portfolio = createChart($("portfolioCanvas"), $("portfolioTip"), {});
+  charts.sheet = createChart($("sheetCanvas"), $("sheetTip"), { empty: $("sheetEmpty"), loading: $("sheetLoading") });
 
+  wire();
+  syncPeriodButtons("equityPeriods", state.equity.period);
+  syncPeriodButtons("portfolioPeriods", state.portfolio.period);
+  syncPeriodButtons("sheetPeriods", state.sheet.period);
+
+  setupTelegram();
   await (window.__tgSdkReady || Promise.resolve());
   setupTelegram();
 

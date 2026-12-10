@@ -6,13 +6,12 @@
     name="viewport"
     content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover"
   />
-  <meta name="theme-color" content="#08090c" />
-  <title>SENDS — виртуальная биржа</title>
-  <link rel="stylesheet" href="styles.css?v=20261209c" />
+  <meta name="theme-color" content="#07080c" />
+  <title>SENDS — учебная биржа</title>
+  <link rel="stylesheet" href="styles.css?v=20261210a" />
   <script>
-    // SDK Telegram грузим в фоне и не ждём дольше 2,5 с.
-    // Если telegram.org недоступен (бывает в РФ), игра всё равно запустится:
-    // initData берём из hash, цены считаем локально.
+    // Telegram SDK грузим в фоне, но не ждём дольше 2,5 с.
+    // Без telegram.org игра всё равно запускается: initData берём из hash.
     (function () {
       window.__tgSdkReady = new Promise(function (resolve) {
         var done = false;
@@ -32,94 +31,130 @@
     })();
   </script>
   <script>
-    // Акцент из themeParams — до отрисовки, чтобы не мигало.
+    // Акцент и фон из themeParams — до первой отрисовки.
     (function () {
       try {
         var raw = String(location.hash || "").replace(/^#/, "");
-        var parts = raw.split("&");
-        for (var i = 0; i < parts.length; i += 1) {
-          var eq = parts[i].indexOf("=");
-          if (eq < 0) continue;
-          if (parts[i].slice(0, eq) !== "tgWebAppThemeParams") continue;
-          var theme = JSON.parse(decodeURIComponent(parts[i].slice(eq + 1)));
-          if (theme && theme.button_color) {
-            document.documentElement.style.setProperty("--accent", theme.button_color);
-          }
+        var params = new URLSearchParams(raw);
+        var theme = JSON.parse(params.get("tgWebAppThemeParams") || "{}");
+        if (theme.button_color) {
+          document.documentElement.style.setProperty("--accent", theme.button_color);
+        }
+        if (theme.secondary_bg_color) {
+          document.documentElement.style.setProperty("--bg-2", theme.secondary_bg_color);
         }
       } catch (e) {}
     })();
   </script>
 </head>
 <body>
+  <div class="bg" aria-hidden="true">
+    <div class="blob blob-a"></div>
+    <div class="blob blob-b"></div>
+    <div class="blob blob-c"></div>
+    <div class="bg-grid"></div>
+  </div>
+
   <div class="app">
     <header class="top">
       <div class="brand">
         <span class="logo">S</span>
         <span class="brand-text">
           <b>SENDS</b>
-          <i>виртуальная биржа</i>
+          <i>учебная биржа</i>
         </span>
       </div>
-      <button class="who" id="whoBtn" type="button">гость</button>
+      <div class="top-actions">
+        <button class="icon-btn" id="refreshBtn" type="button" aria-label="Обновить">
+          <svg viewBox="0 0 24 24" aria-hidden="true">
+            <path d="M20 12a8 8 0 1 1-2.34-5.66" />
+            <path d="M20 4v5h-5" />
+          </svg>
+        </button>
+      </div>
     </header>
 
-    <main class="screens">
-      <section class="screen active" id="screen-market">
+    <div class="offline" id="offlineBanner" hidden>
+      <span>Нет связи с сервером. Показываем последние данные.</span>
+      <button type="button" id="offlineRetry">Повторить</button>
+    </div>
+
+    <main class="screens" id="screens">
+      <!-- ================= РЫНОК ================= -->
+      <section class="screen active" id="screen-market" aria-label="Рынок">
         <section class="card hero">
           <div class="hero-head">
             <span class="label">Капитал</span>
-            <span class="pill" id="equityDelta">0,00%</span>
+            <span class="pill neutral" id="equityDelta">0,00%</span>
           </div>
           <div class="hero-value" id="equityValue">$100,00</div>
           <div class="hero-meta">
             <span>Свободно <b id="cashValue">$100,00</b></span>
             <span class="dot"></span>
-            <span>В бумагах <b id="stockValue">$0,00</b></span>
+            <span>В активах <b id="stockValue">$0,00</b></span>
           </div>
-          <div class="hero-chart" id="heroChart">
-            <svg viewBox="0 0 300 64" preserveAspectRatio="none" aria-hidden="true">
-              <defs>
-                <linearGradient id="heroFill" x1="0" y1="0" x2="0" y2="1">
-                  <stop offset="0" stop-color="currentColor" stop-opacity="0.28" />
-                  <stop offset="1" stop-color="currentColor" stop-opacity="0" />
-                </linearGradient>
-              </defs>
-              <path id="heroArea" fill="url(#heroFill)" stroke="none"></path>
-              <path
-                id="heroPath"
-                fill="none"
-                stroke="currentColor"
-                stroke-width="2"
-                vector-effect="non-scaling-stroke"
-              ></path>
-            </svg>
+          <div class="chart-wrap hero-chart" id="equityWrap">
+            <canvas id="equityCanvas"></canvas>
+            <div class="chart-tip" id="equityTip"></div>
+            <div class="chart-empty" id="equityEmpty" hidden>История капитала появится после первой сделки</div>
+          </div>
+          <div class="periods" id="equityPeriods" role="tablist" aria-label="Период графика капитала">
+            <button class="active" data-period="1D" type="button" role="tab">1Д</button>
+            <button data-period="1W" type="button" role="tab">1Н</button>
+            <button data-period="1M" type="button" role="tab">1М</button>
+            <button data-period="ALL" type="button" role="tab">ВСЁ</button>
           </div>
         </section>
 
-        <div class="sec-head">
-          <h2>Акции</h2>
-          <span class="hint">10 компаний</span>
-        </div>
-        <div class="list" id="stockList"></div>
+        <div class="market-status" id="marketStatus" hidden></div>
 
         <div class="sec-head">
-          <h2>Валюты</h2>
-          <span class="hint">2 пары</span>
+          <h2>Рынок</h2>
+          <span class="hint" id="marketHint"></span>
         </div>
-        <div class="list" id="currencyList"></div>
+
+        <div class="filters" id="marketFilters" role="tablist" aria-label="Фильтр активов">
+          <button class="active" data-filter="all" type="button">Все</button>
+          <button data-filter="crypto" type="button">Крипта</button>
+          <button data-filter="stock" type="button">Акции</button>
+          <button data-filter="game" type="button">Валюты</button>
+          <button data-filter="fav" type="button">★</button>
+        </div>
+
+        <div class="list" id="assetList"></div>
 
         <p class="legal">
-          Компании, тикеры и цены вымышлены. Реальных денег нет.
-          <span class="build">сборка 09.12c</span>
+          Учебная симуляция. Не является инвестиционной рекомендацией.
+          <span class="build">v2 · 10.12</span>
         </p>
       </section>
 
-      <section class="screen" id="screen-portfolio">
-        <section class="card cashcard">
-          <span class="label">Свободные деньги</span>
-          <div class="big" id="cashBig">$0,00</div>
-          <div class="cash-meta">В бумагах <b id="stockBig">$0,00</b></div>
-          <button class="ghost" id="toMarket" type="button">На рынок</button>
+      <!-- ================= ПОРТФЕЛЬ ================= -->
+      <section class="screen" id="screen-portfolio" aria-label="Портфель">
+        <section class="card cash-card">
+          <div class="cash-top">
+            <span class="label">Свободные деньги</span>
+            <span class="pill neutral" id="portfolioWeek">0,00%</span>
+          </div>
+          <div class="big-value" id="portfolioCash">$0,00</div>
+          <div class="cash-meta">В активах <b id="portfolioStock">$0,00</b></div>
+        </section>
+
+        <section class="card mini-chart-card">
+          <div class="sec-inline">
+            <h3>Капитал</h3>
+            <span class="muted" id="portfolioEquity">$0,00</span>
+          </div>
+          <div class="chart-wrap" id="portfolioWrap">
+            <canvas id="portfolioCanvas"></canvas>
+            <div class="chart-tip" id="portfolioTip"></div>
+          </div>
+          <div class="periods" id="portfolioPeriods" role="tablist" aria-label="Период капитала">
+            <button class="active" data-period="1D" type="button">1Д</button>
+            <button data-period="1W" type="button">1Н</button>
+            <button data-period="1M" type="button">1М</button>
+            <button data-period="ALL" type="button">ВСЁ</button>
+          </div>
         </section>
 
         <div class="sec-head">
@@ -128,194 +163,363 @@
         </div>
         <div class="list" id="holdList"></div>
         <div class="empty" id="holdEmpty" hidden>
-          <div class="empty-icon">◌</div>
+          <div class="empty-icon">◎</div>
           <div class="empty-title">Пока пусто</div>
-          <div class="empty-sub">Купите первую бумагу на вкладке «Рынок».</div>
+          <div class="empty-sub">Купите первый актив на вкладке «Рынок».</div>
+          <button class="ghost" type="button" id="toMarket">На рынок</button>
         </div>
 
         <div class="sec-head">
-          <h2>Последние сделки</h2>
-          <span class="hint">история</span>
+          <h2>Сделки</h2>
+          <span class="hint">последние</span>
         </div>
         <div class="list trades" id="tradeList"></div>
         <div class="empty" id="tradeEmpty" hidden>
           <div class="empty-icon">·</div>
           <div class="empty-title">Сделок ещё нет</div>
-          <div class="empty-sub">Первая покупка появится здесь.</div>
+          <div class="empty-sub">Здесь появится история покупок и продаж.</div>
         </div>
+        <p class="legal">Учебная симуляция. Не является инвестиционной рекомендацией.</p>
       </section>
 
-      <section class="screen" id="screen-leaders">
+      <!-- ================= ЛИДЕРЫ ================= -->
+      <section class="screen" id="screen-leaders" aria-label="Лидеры">
         <div class="sec-head">
           <h2>Лидеры</h2>
           <span class="hint" id="leadersHint"></span>
         </div>
 
-        <div class="seg" id="leadSeg" role="tablist" aria-label="Рейтинг">
-          <button class="active" data-kind="balance" type="button" role="tab" aria-selected="true">
-            По капиталу
+        <div class="seg" id="leaderSeg" role="tablist" aria-label="Рейтинг">
+          <button class="active" data-kind="balance" type="button" role="tab">Капитал</button>
+          <button data-kind="profit" type="button" role="tab">Прибыль</button>
+          <button data-kind="weekly" type="button" role="tab">Неделя</button>
+        </div>
+
+        <div class="list leaders" id="leaderList"></div>
+        <div id="youCard"></div>
+        <p class="legal">Учебная симуляция. Не является инвестиционной рекомендацией.</p>
+      </section>
+
+      <!-- ================= ЗАДАНИЯ ================= -->
+      <section class="screen" id="screen-quests" aria-label="Задания">
+        <div class="sec-head">
+          <h2>Задания</h2>
+          <span class="hint" id="questHint"></span>
+        </div>
+        <p class="sub-lead">Награды — значки, рамки и цвет свечения. Деньги за задания не даём.</p>
+        <div class="list" id="questList"></div>
+        <p class="legal">Учебная симуляция. Не является инвестиционной рекомендацией.</p>
+      </section>
+
+      <!-- ================= ЕЩЁ ================= -->
+      <section class="screen" id="screen-more" aria-label="Ещё">
+        <section class="card me-card" id="meCard">
+          <div class="avatar" id="meAvatar">S</div>
+          <div class="me-text">
+            <b id="meName">Игрок</b>
+            <span id="meMeta">—</span>
+          </div>
+          <div class="me-rank" id="meRank">—</div>
+        </section>
+
+        <div class="menu">
+          <button class="menu-item" data-open="profile" type="button">
+            <span class="menu-icon">◉</span>
+            <span class="menu-text"><b>Профиль</b><i>Статистика, имя, рамка</i></span>
+            <span class="chev">›</span>
           </button>
-          <button data-kind="profit" type="button" role="tab" aria-selected="false">
-            По прибыли
+          <button class="menu-item" data-open="shop" type="button">
+            <span class="menu-icon">★</span>
+            <span class="menu-text"><b>Магазин</b><i>Игровые доллары за звёзды</i></span>
+            <span class="chev">›</span>
+          </button>
+          <button class="menu-item" data-open="friends" type="button">
+            <span class="menu-icon">＋</span>
+            <span class="menu-text"><b>Друзья</b><i>Пригласите друга и получите бонус</i></span>
+            <span class="chev">›</span>
+          </button>
+          <button class="menu-item" data-open="favorites" type="button">
+            <span class="menu-icon">☆</span>
+            <span class="menu-text"><b>Избранное</b><i>Список наблюдения</i></span>
+            <span class="chev">›</span>
+          </button>
+          <button class="menu-item" data-open="learn" type="button">
+            <span class="menu-icon">▤</span>
+            <span class="menu-text"><b>Обучение</b><i>6 коротких карточек</i></span>
+            <span class="chev">›</span>
+          </button>
+          <button class="menu-item" data-open="about" type="button">
+            <span class="menu-icon">ⓘ</span>
+            <span class="menu-text"><b>О игре</b><i>Правила и важное предупреждение</i></span>
+            <span class="chev">›</span>
           </button>
         </div>
 
-        <div class="list" id="leaderList"></div>
-        <div id="youCard"></div>
+        <p class="legal">Учебная симуляция. Не является инвестиционной рекомендацией.</p>
       </section>
 
-      <section class="screen" id="screen-profile">
-        <section class="card profile-head">
-          <div class="avatar" id="avatar">?</div>
+      <!-- ================= ПРОФИЛЬ ================= -->
+      <section class="screen sub" id="screen-profile" aria-label="Профиль">
+        <div class="sub-head">
+          <button class="icon-btn back" type="button" data-back="more" aria-label="Назад">‹</button>
+          <h1>Профиль</h1>
+          <button class="icon-btn" type="button" id="editName" aria-label="Изменить имя">✎</button>
+        </div>
+
+        <section class="card profile-card" id="profileCard">
+          <div class="avatar big" id="profileAvatar">S</div>
           <div class="profile-name">
-            <b id="pname">Игрок</b>
-            <span id="psince">в игре с —</span>
+            <b id="profileName">Игрок</b>
+            <span id="profileSince">в игре с —</span>
           </div>
-          <button class="icon" id="editName" type="button" aria-label="Изменить имя">✎</button>
+          <div class="badges" id="profileBadges"></div>
         </section>
 
-        <div class="grid">
-          <div class="stat">
-            <span>Баланс</span>
-            <b id="pCash">$0,00</b>
-          </div>
-          <div class="stat">
-            <span>Портфель</span>
-            <b id="pStock">$0,00</b>
-          </div>
-          <div class="stat">
-            <span>Капитал</span>
-            <b id="pEquity">$0,00</b>
-          </div>
-          <div class="stat">
-            <span>Прибыль</span>
-            <b id="pProfit">0,00%</b>
-          </div>
-          <div class="stat">
-            <span>Место</span>
-            <b id="pRank">—</b>
-          </div>
-          <div class="stat">
-            <span>Сделок</span>
-            <b id="pTrades">0</b>
-          </div>
+        <div class="grid stats-grid">
+          <div class="stat"><span>Баланс</span><b id="pCash">$0,00</b></div>
+          <div class="stat"><span>В активах</span><b id="pStock">$0,00</b></div>
+          <div class="stat"><span>Капитал</span><b id="pEquity">$0,00</b></div>
+          <div class="stat"><span>Прибыль</span><b id="pProfit">0,00%</b></div>
+          <div class="stat"><span>Неделя</span><b id="pWeek">0,00%</b></div>
+          <div class="stat"><span>Место</span><b id="pRank">—</b></div>
+          <div class="stat"><span>Сделок</span><b id="pTrades">0</b></div>
+          <div class="stat"><span>Вложено</span><b id="pBase">$100,00</b></div>
         </div>
 
         <section class="card toggle-card">
           <div class="toggle-text">
             <b>Скрыть меня из рейтинга</b>
-            <span>В топе будут видны только имя и результат. Включить можно в любой момент.</span>
+            <span>В топе будут видны только имя и результат. ID и username не показываем.</span>
           </div>
           <button class="switch" id="hideToggle" type="button" role="switch" aria-checked="false">
             <span></span>
           </button>
         </section>
 
-        <section class="card about">
+        <section class="card">
+          <div class="sec-inline"><h3>Оформление</h3><span class="muted">за задания</span></div>
+          <div class="cosmetic-row" id="frameRow"></div>
+          <div class="cosmetic-row" id="glowRow"></div>
+        </section>
+
+        <section class="card about-mini">
           <h3>О игре</h3>
           <p>
-            Это виртуальная игра. Игровые доллары не имеют реальной стоимости, их нельзя
-            вывести или обменять на деньги и призы.
-          </p>
-          <p>
-            Цены пересчитываются каждые 5 секунд по общей формуле. Баланс и сделки хранятся
-            на сервере, поэтому прогресс не пропадает при перезагрузке.
+            Это виртуальная игра. Игровые доллары не имеют реальной стоимости,
+            их нельзя вывести или обменять на деньги и призы.
           </p>
         </section>
+        <p class="legal">Учебная симуляция. Не является инвестиционной рекомендацией.</p>
       </section>
 
-      <section class="screen" id="screen-shop">
+      <!-- ================= МАГАЗИН ================= -->
+      <section class="screen sub" id="screen-shop" aria-label="Магазин">
+        <div class="sub-head">
+          <button class="icon-btn back" type="button" data-back="more" aria-label="Назад">‹</button>
+          <h1>Магазин</h1>
+          <span></span>
+        </div>
+
         <section class="card shop-card">
           <div class="stars">15 ⭐</div>
           <div class="shop-title">+$100 на счёт</div>
           <p>Пополнение игрового баланса звёздами Telegram. Покупать можно сколько угодно раз.</p>
-          <button class="primary" id="buyStars" type="button" disabled>Скоро</button>
-          <div class="badge">Покупки подключим на следующем шаге</div>
+          <div class="shop-balance">Сейчас на балансе <b id="shopCash">$0,00</b></div>
+          <button class="primary" id="buyStars" type="button">Купить за 15 ⭐</button>
+          <div class="badge-note">
+            Откроется чат с ботом — счёт придёт сообщением. После оплаты вернитесь в игру:
+            баланс обновится сам.
+          </div>
         </section>
+
         <p class="legal">
           Это виртуальная игра. Игровые доллары не имеют реальной стоимости, их нельзя
-          вывести или обменять на деньги и призы.
+          вывести или обменять на деньги и призы. Учебная симуляция. Не является
+          инвестиционной рекомендацией.
         </p>
+      </section>
+
+      <!-- ================= ДРУЗЬЯ ================= -->
+      <section class="screen sub" id="screen-friends" aria-label="Друзья">
+        <div class="sub-head">
+          <button class="icon-btn back" type="button" data-back="more" aria-label="Назад">‹</button>
+          <h1>Друзья</h1>
+          <span></span>
+        </div>
+
+        <section class="card ref-card">
+          <span class="label">Ваш код</span>
+          <div class="ref-code" id="refCode">······</div>
+          <div class="ref-link" id="refLink">—</div>
+          <div class="ref-actions">
+            <button class="primary" id="copyRef" type="button">Скопировать</button>
+            <button class="ghost" id="shareRef" type="button">Поделиться</button>
+          </div>
+        </section>
+
+        <div class="grid ref-stats">
+          <div class="stat"><span>Пришли по ссылке</span><b id="refInvited">0</b></div>
+          <div class="stat"><span>Засчитаны</span><b id="refRewarded">0</b></div>
+          <div class="stat"><span>Заработано</span><b id="refEarned">$0,00</b></div>
+        </div>
+
+        <section class="card info-card">
+          <h3>Как это работает</h3>
+          <p>
+            Друг переходит по ссылке, открывает игру и совершает первую сделку.
+            После этого вы получаете <b id="refBonus">$25</b> игровыми долларами.
+          </p>
+          <p>
+            Бонус входит в «вложено всего», поэтому не даёт нечестного преимущества
+            в рейтинге прибыли. Привязка — навсегда и только один раз.
+          </p>
+        </section>
+        <p class="legal">Учебная симуляция. Не является инвестиционной рекомендацией.</p>
+      </section>
+
+      <!-- ================= ИЗБРАННОЕ ================= -->
+      <section class="screen sub" id="screen-favorites" aria-label="Избранное">
+        <div class="sub-head">
+          <button class="icon-btn back" type="button" data-back="more" aria-label="Назад">‹</button>
+          <h1>Избранное</h1>
+          <span></span>
+        </div>
+        <div class="list" id="favoriteList"></div>
+        <div class="empty" id="favoriteEmpty" hidden>
+          <div class="empty-icon">☆</div>
+          <div class="empty-title">Список пуст</div>
+          <div class="empty-sub">Нажмите звёздочку у актива на рынке.</div>
+          <button class="ghost" type="button" id="favToMarket">На рынок</button>
+        </div>
+        <p class="legal">Учебная симуляция. Не является инвестиционной рекомендацией.</p>
+      </section>
+
+      <!-- ================= ОБУЧЕНИЕ ================= -->
+      <section class="screen sub" id="screen-learn" aria-label="Обучение">
+        <div class="sub-head">
+          <button class="icon-btn back" type="button" data-back="more" aria-label="Назад">‹</button>
+          <h1>Обучение</h1>
+          <span></span>
+        </div>
+        <div class="learn-list" id="learnList">
+          <article class="card learn-card">
+            <span class="learn-no">01</span>
+            <h3>Что такое капитал</h3>
+            <p>Капитал = свободные деньги + стоимость всех активов по текущим ценам. Именно он участвует в рейтинге.</p>
+          </article>
+          <article class="card learn-card">
+            <span class="learn-no">02</span>
+            <h3>Крипта работает 24/7</h3>
+            <p>BTC, ETH, SOL, TON, XRP и DOGE торгуются круглосуточно. Цены обновляются с сервера.</p>
+          </article>
+          <article class="card learn-card">
+            <span class="learn-no">03</span>
+            <h3>Акции и режим рынка</h3>
+            <p>Акции торгуются по будням. Ночью и в выходные показываем последнюю цену и статус «рынок закрыт».</p>
+          </article>
+          <article class="card learn-card">
+            <span class="learn-no">04</span>
+            <h3>Прибыль в процентах</h3>
+            <p>Прибыль считается от вложенного: стартовые $100 + покупки за звёзды + реферальные бонусы. Так рейтинг честнее.</p>
+          </article>
+          <article class="card learn-card">
+            <span class="learn-no">05</span>
+            <h3>Диверсификация</h3>
+            <p>Не стоит держать всё в одном активе. Разные инструменты ведут себя по-разному.</p>
+          </article>
+          <article class="card learn-card">
+            <span class="learn-no">06</span>
+            <h3>Это игра</h3>
+            <p>Игровые доллары не имеют реальной стоимости. Это учебная симуляция, а не инвестиционная рекомендация.</p>
+          </article>
+        </div>
+        <p class="legal">Учебная симуляция. Не является инвестиционной рекомендацией.</p>
+      </section>
+
+      <!-- ================= О ИГРЕ ================= -->
+      <section class="screen sub" id="screen-about" aria-label="О игре">
+        <div class="sub-head">
+          <button class="icon-btn back" type="button" data-back="more" aria-label="Назад">‹</button>
+          <h1>О игре</h1>
+          <span></span>
+        </div>
+
+        <section class="card info-card">
+          <h3>SENDS</h3>
+          <p>Учебная биржа внутри Telegram. Покупайте и продавайте криптовалюты, акции и две игровые валюты — FABLE и AURA.</p>
+          <p>Цены крипты приходят с Kraken, акции — с Twelve Data. Игровые валюты считаются на сервере по общей формуле.</p>
+        </section>
+
+        <section class="card info-card warn">
+          <h3>Важно</h3>
+          <p><b>Это виртуальная игра. Игровые доллары не имеют реальной стоимости, их нельзя вывести или обменять на деньги и призы.</b></p>
+          <p>Учебная симуляция. Не является инвестиционной рекомендацией.</p>
+          <p>Покупка игровых долларов — это покупка внутриигровой валюты за звёзды Telegram, а не инвестиция.</p>
+        </section>
+
+        <section class="card info-card">
+          <h3>Данные</h3>
+          <p>Баланс, портфель и сделки хранятся на сервере. Цены кэшируются и обновляются автоматически. Если источник недоступен, показываем последнюю цену с пометкой «данные устарели».</p>
+          <p class="muted">Сборка 10.12 · v2</p>
+        </section>
       </section>
     </main>
 
-    <nav class="nav" aria-label="Разделы">
+    <nav class="nav" id="nav" aria-label="Разделы">
       <button class="active" data-screen="market" type="button">
-        <svg viewBox="0 0 24 24" aria-hidden="true">
-          <path d="M3 17l5-5 4 3 6-8" />
-          <path d="M3 21h18" />
-        </svg>
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 17l5-5 4 3 6-8" /><path d="M3 21h18" /></svg>
         <span>Рынок</span>
       </button>
       <button data-screen="portfolio" type="button">
-        <svg viewBox="0 0 24 24" aria-hidden="true">
-          <rect x="3" y="7" width="18" height="13" rx="2" />
-          <path d="M8 7V5a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2" />
-        </svg>
+        <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="7" width="18" height="13" rx="2" /><path d="M8 7V5a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2" /></svg>
         <span>Портфель</span>
       </button>
       <button data-screen="leaders" type="button">
-        <svg viewBox="0 0 24 24" aria-hidden="true">
-          <path d="M8 21h8" />
-          <path d="M12 17v4" />
-          <path d="M7 4h10v5a5 5 0 0 1-10 0V4z" />
-          <path d="M7 6H4v2a3 3 0 0 0 3 3" />
-          <path d="M17 6h3v2a3 3 0 0 1-3 3" />
-        </svg>
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 21h8" /><path d="M12 17v4" /><path d="M7 4h10v5a5 5 0 0 1-10 0V4z" /><path d="M7 6H4v2a3 3 0 0 0 3 3" /><path d="M17 6h3v2a3 3 0 0 1-3 3" /></svg>
         <span>Лидеры</span>
       </button>
-      <button data-screen="profile" type="button">
-        <svg viewBox="0 0 24 24" aria-hidden="true">
-          <circle cx="12" cy="8" r="4" />
-          <path d="M4 21a8 8 0 0 1 16 0" />
-        </svg>
-        <span>Профиль</span>
+      <button data-screen="quests" type="button">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9" /><circle cx="12" cy="12" r="4" /><path d="M12 3v2M12 19v2M3 12h2M19 12h2" /></svg>
+        <span>Задания</span>
       </button>
-      <button data-screen="shop" type="button">
-        <svg viewBox="0 0 24 24" aria-hidden="true">
-          <path d="M12 3l2.8 5.7 6.2.9-4.5 4.4 1.1 6.2L12 17.3 6.4 20.2l1.1-6.2L3 9.6l6.2-.9L12 3z" />
-        </svg>
-        <span>Магазин</span>
+      <button data-screen="more" type="button">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="5" cy="12" r="1.6" /><circle cx="12" cy="12" r="1.6" /><circle cx="19" cy="12" r="1.6" /></svg>
+        <span>Ещё</span>
       </button>
     </nav>
   </div>
 
-  <div class="backdrop" id="backdrop" aria-hidden="true"></div>
+  <div class="sheet-backdrop" id="sheetBackdrop"></div>
 
-  <section class="sheet" id="sheet" role="dialog" aria-modal="true" aria-hidden="true">
+  <!-- ================= СДЕЛКА ================= -->
+  <section class="sheet" id="tradeSheet" role="dialog" aria-modal="true" aria-hidden="true">
     <div class="grab"></div>
-
     <div class="sheet-head">
-      <span class="mark" id="sheetMark">N</span>
+      <span class="asset-mark" id="sheetMark">B</span>
       <div class="sheet-title">
-        <b id="sheetName">—</b>
-        <span id="sheetMeta">—</span>
+        <b id="sheetName">Bitcoin</b>
+        <span id="sheetMeta">BTC · Крипта</span>
       </div>
-      <button class="icon" id="sheetClose" type="button" aria-label="Закрыть">✕</button>
+      <button class="icon-btn" id="sheetClose" type="button" aria-label="Закрыть">✕</button>
     </div>
 
     <div class="sheet-price">
       <b id="sheetPrice">$0,00</b>
-      <span class="delta" id="sheetDelta">0,00%</span>
+      <span class="delta neutral" id="sheetDelta">0,00%</span>
     </div>
 
-    <div class="sheet-chart">
-      <svg viewBox="0 0 300 90" preserveAspectRatio="none" aria-hidden="true">
-        <defs>
-          <linearGradient id="sheetFill" x1="0" y1="0" x2="0" y2="1">
-            <stop offset="0" stop-color="currentColor" stop-opacity="0.22" />
-            <stop offset="1" stop-color="currentColor" stop-opacity="0" />
-          </linearGradient>
-        </defs>
-        <path id="sheetArea" fill="url(#sheetFill)" stroke="none"></path>
-        <path
-          id="sheetPath"
-          fill="none"
-          stroke="currentColor"
-          stroke-width="2"
-          vector-effect="non-scaling-stroke"
-        ></path>
-      </svg>
+    <div class="chart-wrap sheet-chart" id="sheetWrap">
+      <canvas id="sheetCanvas"></canvas>
+      <div class="chart-tip" id="sheetTip"></div>
+      <div class="chart-loading" id="sheetLoading" hidden>Загружаем график…</div>
+      <div class="chart-empty" id="sheetEmpty" hidden>Нет данных за этот период</div>
+    </div>
+
+    <div class="periods" id="sheetPeriods" role="tablist" aria-label="Период графика">
+      <button class="active" data-period="1D" type="button">1Д</button>
+      <button data-period="1W" type="button">1Н</button>
+      <button data-period="1M" type="button">1М</button>
+      <button data-period="ALL" type="button">ВСЁ</button>
     </div>
 
     <div class="position" id="sheetPos"></div>
@@ -327,32 +531,21 @@
 
     <label class="amount" for="amountInput">
       <span id="amountPrefix">$</span>
-      <input
-        id="amountInput"
-        type="text"
-        inputmode="decimal"
-        autocomplete="off"
-        placeholder="0"
-        aria-label="Сумма сделки"
-      />
+      <input id="amountInput" type="text" inputmode="decimal" autocomplete="off" placeholder="0" aria-label="Сумма сделки" />
     </label>
 
     <div class="chips" id="chips"></div>
-    <button class="primary" id="tradeBtn" type="button">Купить</button>
+    <div class="estimate" id="estimate"></div>
+    <button class="primary trade-btn" id="tradeBtn" type="button">Купить</button>
+    <div class="form-error" id="tradeError" hidden></div>
   </section>
 
-  <section class="sheet small" id="renameSheet" role="dialog" aria-modal="true" aria-hidden="true">
+  <!-- ================= ИМЯ ================= -->
+  <section class="sheet small" id="nameSheet" role="dialog" aria-modal="true" aria-hidden="true">
     <div class="grab"></div>
     <h2 class="sheet-h">Ваше имя</h2>
-    <p class="sheet-p">Так вас увидят в рейтинге. От 2 до 24 символов, без ссылок.</p>
-    <input
-      class="text-input"
-      id="nameInput"
-      type="text"
-      maxlength="24"
-      autocomplete="off"
-      aria-label="Новое имя"
-    />
+    <p class="sheet-p">Так вас увидят в рейтинге. От 2 до 24 символов, без ссылок и @.</p>
+    <input class="text-input" id="nameInput" type="text" maxlength="24" autocomplete="off" aria-label="Новое имя" />
     <div class="sheet-actions">
       <button class="ghost" id="nameCancel" type="button">Отмена</button>
       <button class="primary" id="nameSave" type="button">Сохранить</button>
@@ -360,22 +553,22 @@
   </section>
 
   <div class="toast" id="toast" role="status" aria-live="polite"></div>
+  <canvas class="confetti" id="confetti" aria-hidden="true"></canvas>
+  <div class="flash" id="flash" aria-hidden="true"></div>
 
   <div class="boot" id="boot">
     <div class="boot-card">
       <div class="boot-logo">S</div>
-      <div class="boot-title" id="bootTitle">Загружаем…</div>
-      <div class="boot-text" id="bootText">Считаем цены и проверяем профиль.</div>
+      <div class="boot-title" id="bootTitle">Загружаем игру…</div>
+      <div class="boot-text" id="bootText">Проверяем профиль и цены.</div>
       <button class="primary" id="bootRetry" type="button" hidden>Повторить</button>
+      <a class="boot-link" id="bootBot" href="https://t.me/rillsnotbot" target="_blank" rel="noopener" hidden>Открыть бота</a>
     </div>
   </div>
 
   <noscript>
-    <div class="boot-error">
-      Для игры нужен JavaScript. Включите его в настройках браузера и откройте страницу снова.
-    </div>
+    <div class="boot-error">Для игры нужен JavaScript. Включите его в настройках браузера и откройте страницу снова.</div>
   </noscript>
-
   <div class="boot-error" id="bootError" hidden></div>
 
   <script>
@@ -383,11 +576,9 @@
       var box = document.getElementById("bootError");
       if (!box) return;
       box.hidden = false;
-      box.textContent =
-        "Ошибка запуска: " + (event.message || "неизвестная") +
-        ". Пришлите этот текст разработчику.";
+      box.textContent = "Ошибка запуска: " + (event.message || "неизвестная") + ". Пришлите этот текст разработчику.";
     });
   </script>
-  <script type="module" src="app.js?v=20261209c"></script>
+  <script src="app.js?v=20261210a"></script>
 </body>
 </html>

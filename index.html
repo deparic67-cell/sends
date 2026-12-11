@@ -8,7 +8,7 @@
   />
   <meta name="theme-color" content="#07080c" />
   <title>SENDS — учебная биржа</title>
-  <link rel="stylesheet" href="styles.css?v=20261210b" />
+  <link rel="stylesheet" href="styles.css?v=20261211a" />
   <script>
     // Telegram SDK грузим в фоне, но не ждём дольше 2,5 с.
     // Без telegram.org игра всё равно запускается: initData берём из hash.
@@ -99,6 +99,9 @@
             <div class="chart-empty" id="equityEmpty" hidden>История капитала появится после первой сделки</div>
           </div>
           <div class="periods" id="equityPeriods" role="tablist" aria-label="Период графика капитала">
+            <button data-period="15M" type="button" role="tab">15М</button>
+            <button data-period="1H" type="button" role="tab">1Ч</button>
+            <button data-period="6H" type="button" role="tab">6Ч</button>
             <button class="active" data-period="1D" type="button" role="tab">1Д</button>
             <button data-period="1W" type="button" role="tab">1Н</button>
             <button data-period="1M" type="button" role="tab">1М</button>
@@ -115,6 +118,7 @@
           <button class="active" data-filter="all" type="button">Все</button>
           <button data-filter="crypto" type="button">Крипта</button>
           <button data-filter="meme" type="button">Мемы</button>
+          <button data-filter="turbo" type="button">⚡ Турбо</button>
           <button data-filter="game" type="button">Валюты</button>
           <button data-filter="fav" type="button">★</button>
         </div>
@@ -123,7 +127,7 @@
 
         <p class="legal">
           Учебная симуляция. Не является инвестиционной рекомендацией.
-          <span class="build">v2 · 10.12</span>
+          <span class="build">v2 · 11.12</span>
         </p>
       </section>
 
@@ -148,6 +152,9 @@
             <div class="chart-tip" id="portfolioTip"></div>
           </div>
           <div class="periods" id="portfolioPeriods" role="tablist" aria-label="Период капитала">
+            <button data-period="15M" type="button">15М</button>
+            <button data-period="1H" type="button">1Ч</button>
+            <button data-period="6H" type="button">6Ч</button>
             <button class="active" data-period="1D" type="button">1Д</button>
             <button data-period="1W" type="button">1Н</button>
             <button data-period="1M" type="button">1М</button>
@@ -413,7 +420,7 @@
           <article class="card learn-card">
             <span class="learn-no">03</span>
             <h3>Мемкоины — это риск</h3>
-            <p>CHAD, WOJAK, MOON, RUG и другие мемы двигаются очень быстро: за час могут дать +30% или −30%. Заходите только на сумму, которую не жалко потерять.</p>
+            <p>Цены обычных мемов обновляются каждые 3 секунды: за минуту может дать +30% или −30%. А BOOM и REKT — турбо: они способны дать ×1000 за минуту и тут же обвалиться. Успейте зафиксировать прибыль.</p>
           </article>
           <article class="card learn-card">
             <span class="learn-no">04</span>
@@ -506,6 +513,8 @@
       <span class="delta neutral" id="sheetDelta">0,00%</span>
     </div>
 
+    <div class="turbo-note" id="sheetTurbo" hidden></div>
+
     <div class="chart-wrap sheet-chart" id="sheetWrap">
       <canvas id="sheetCanvas"></canvas>
       <div class="chart-tip" id="sheetTip"></div>
@@ -514,6 +523,9 @@
     </div>
 
     <div class="periods" id="sheetPeriods" role="tablist" aria-label="Период графика">
+      <button data-period="15M" type="button">15М</button>
+      <button data-period="1H" type="button">1Ч</button>
+      <button data-period="6H" type="button">6Ч</button>
       <button class="active" data-period="1D" type="button">1Д</button>
       <button data-period="1W" type="button">1Н</button>
       <button data-period="1M" type="button">1М</button>
@@ -577,6 +589,6 @@
       box.textContent = "Ошибка запуска: " + (event.message || "неизвестная") + ". Пришлите этот текст разработчику.";
     });
   </script>
-  <script src="app.js?v=20261210b"></script>
+  <script src="app.js?v=20261211a"></script>
 </body>
 </html>

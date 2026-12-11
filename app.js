@@ -7,7 +7,7 @@
 const API_URL = "https://sends-api.deparic67.workers.dev";
 const BOT_USERNAME = "rillsnotbot";
 const SYNC_MS = 25000;
-const MARKET_MS = 18000;
+const MARKET_MS = 2800;
 const LEADERS_TTL = 20000;
 const REDUCED = window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
 
@@ -39,6 +39,12 @@ function money(cents) {
 function pct(value) {
   const number = Number(value) || 0;
   const clean = Math.abs(number) < 0.005 ? 0 : number;
+  // Огромные пампы турбо-мемов показываем как ×N, иначе строка не влезает.
+  if (Math.abs(clean) >= 5000) {
+    const times = Math.abs(1 + clean / 100);
+    const text = times >= 1000 ? Math.round(times / 100) / 10 + "K" : Math.round(times);
+    return (clean > 0 ? "×" : "−×") + text;
+  }
   return (clean > 0 ? "+" : "") + nfPct.format(clean) + "%";
 }
 
@@ -75,7 +81,7 @@ function shortMonth(date) {
 function tipDate(t, period) {
   const date = new Date(Number(t) || Date.now());
   const time = String(date.getHours()).padStart(2, "0") + ":" + String(date.getMinutes()).padStart(2, "0");
-  if (period === "1D" || period === "1W") {
+  if (period === "15M" || period === "1H" || period === "6H" || period === "1D" || period === "1W") {
     return date.getDate() + " " + shortMonth(date) + ", " + time;
   }
   if (period === "ALL") {
@@ -291,6 +297,7 @@ const state = {
   referral: null,
   quests: [],
   filter: "all",
+  lastPrices: {},
   leaderKind: "balance",
   leaders: null,
   leadersAt: 0,
@@ -308,7 +315,8 @@ const state = {
     points: [],
     loading: false,
     token: 0,
-    unavailable: false
+    unavailable: false,
+    prevPrice: 0
   },
   busy: false,
   syncing: false,
@@ -388,13 +396,102 @@ function applyState(data) {
 
 function applyQuotes(data) {
   if (!data || !data.quotes) return;
+  const previous = state.lastPrices;
   state.quotes = data.quotes;
+  const next = {};
+  for (const [symbol, quote] of Object.entries(data.quotes)) {
+    next[symbol] = quote && quote.priceCents ? quote.priceCents : 0;
+  }
+  state.lastPrices = next;
   if (typeof data.serverTime === "number") state.serverTime = data.serverTime;
   recomputeTotals();
   renderHero();
   renderMarket();
   renderPortfolio();
-  if (state.sheet.open) renderSheet();
+  flashMarketPrices(previous);
+  appendLiveEquity(state.equity, charts.equity);
+  appendLiveEquity(state.portfolio, charts.portfolio);
+  if (state.sheet.open) {
+    renderSheet();
+    flashSheetPrice();
+    liveSheetTick();
+  }
+}
+
+function appendLiveEquity(series, chart) {
+  if (!series || !chart || !series.points.length) return;
+  const grow = series.period === "15M" || series.period === "1H" || series.period === "6H";
+  const point = { t: state.serverTime || Date.now(), p: state.equityCents };
+  const points = series.points;
+  const last = points[points.length - 1];
+  if (!last) return;
+  if (point.t <= Number(last.t)) {
+    last.t = point.t;
+    last.p = point.p;
+  } else if (grow) {
+    points.push(point);
+    if (points.length > 420) points.shift();
+  } else {
+    last.t = point.t;
+    last.p = point.p;
+  }
+  chart.appendLive(point, grow);
+}
+
+function flashMarketPrices(previous) {
+  if (!previous) return;
+  const rows = document.querySelectorAll("#assetList .asset-row");
+  for (const row of rows) {
+    const symbol = row.dataset.symbol;
+    const before = previous[symbol];
+    const quote = state.quotes[symbol];
+    const after = quote && quote.priceCents;
+    if (!before || !after || before === after) continue;
+    const price = row.querySelector(".price b");
+    if (!price) continue;
+    price.classList.remove("tick-up", "tick-down");
+    void price.offsetWidth;
+    price.classList.add(after > before ? "tick-up" : "tick-down");
+  }
+}
+
+function flashSheetPrice() {
+  if (!state.sheet.open) return;
+  const quote = quoteFor(state.sheet.symbol);
+  const after = quote && quote.priceCents;
+  if (!after) return;
+  const before = state.sheet.prevPrice;
+  state.sheet.prevPrice = after;
+  if (!before || before === after) return;
+  const price = $("sheetPrice");
+  if (!price) return;
+  price.classList.remove("tick-up", "tick-down");
+  void price.offsetWidth;
+  price.classList.add(after > before ? "tick-up" : "tick-down");
+}
+
+function liveSheetTick() {
+  if (!state.sheet.open) return;
+  const quote = quoteFor(state.sheet.symbol);
+  if (!quote || !quote.priceCents) return;
+  const period = state.sheet.period;
+  const grow = period === "15M" || period === "1H" || period === "6H";
+  const point = { t: state.serverTime || Date.now(), p: quote.priceCents };
+  const points = state.sheet.points;
+  if (points.length) {
+    const last = points[points.length - 1];
+    if (point.t <= Number(last.t)) {
+      last.t = point.t;
+      last.p = point.p;
+    } else if (grow) {
+      points.push(point);
+      if (points.length > 420) points.shift();
+    } else {
+      last.t = point.t;
+      last.p = point.p;
+    }
+  }
+  charts.sheet && charts.sheet.appendLive(point, grow);
 }
 
 /* ---------------- charts ---------------- */
@@ -438,6 +535,27 @@ function createChart(canvas, tip, options) {
     },
     refresh() {
       chart.animStart = 0;
+      chart.draw();
+    },
+    appendLive(point, grow) {
+      if (!point || !Number.isFinite(Number(point.p)) || !chart.points.length) return;
+      const t = Number(point.t) || Date.now();
+      const p = Number(point.p);
+      const points = chart.points;
+      const last = points[points.length - 1];
+      if (t <= Number(last.t)) {
+        last.t = t;
+        last.p = p;
+      } else if (grow) {
+        points.push({ t, p });
+        if (points.length > 420) points.shift();
+      } else {
+        last.t = t;
+        last.p = p;
+      }
+      chart.animStart = 0;
+      chart.hover = -1;
+      if (chart.tip) chart.tip.classList.remove("show");
       chart.draw();
     },
     draw() {
@@ -698,7 +816,9 @@ function assetRow(asset, index, animate) {
   const price = available ? money(quote.priceCents) : "—";
   const delta = available ? pct(change) : "—";
   const path = sparkPath(quote);
+  const isTurbo = Boolean(asset.turbo || (quote && quote.turbo));
   const subParts = [asset.symbol, asset.sector];
+  if (isTurbo) subParts.push(change >= 100 ? "🔥 памп" : "⚡ турбо");
   if (!available) {
     subParts.push("данные недоступны");
   } else if (quote && quote.stale) {
@@ -707,7 +827,7 @@ function assetRow(asset, index, animate) {
 
   return `
     <div class="asset-row${animate}" data-symbol="${escapeHtml(asset.symbol)}" role="button" tabindex="0" style="--i:${index}">
-      <span class="mark ${markClass(asset.kind)}">${escapeHtml(asset.symbol.slice(0, 1))}</span>
+      <span class="mark ${markClass(asset.kind)}${isTurbo ? " turbo" : ""}">${escapeHtml(asset.symbol.slice(0, 1))}</span>
       <span class="row-main">
         <b>${escapeHtml(asset.name)}</b>
         <span class="row-sub">${subParts.map((part) => (part.indexOf("<") === 0 ? part : escapeHtml(part))).join(" · ")}</span>
@@ -746,11 +866,13 @@ function renderMarket() {
   const filter = state.filter;
   let assets = state.assets;
   if (filter === "fav") assets = assets.filter((asset) => state.favorites.includes(asset.symbol));
+  else if (filter === "turbo") assets = assets.filter((asset) => asset.turbo || (state.quotes[asset.symbol] && state.quotes[asset.symbol].turbo));
   else if (filter !== "all") assets = assets.filter((asset) => asset.kind === filter);
 
   const hint = $("marketHint");
   if (filter === "crypto") hint.textContent = "24/7";
-  else if (filter === "meme") hint.textContent = "высокая волатильность";
+  else if (filter === "meme") hint.textContent = "тик каждые 3 секунды";
+  else if (filter === "turbo") hint.textContent = "пампы до ×5000";
   else if (filter === "game") hint.textContent = "игровые валюты";
   else if (filter === "fav") hint.textContent = state.favorites.length + " в избранном";
   else hint.textContent = state.assets.length + " инструментов";
@@ -1112,14 +1234,15 @@ function openSheet(symbol) {
   state.sheet.open = true;
   state.sheet.symbol = symbol;
   state.sheet.side = "buy";
-  state.sheet.period = "1D";
+  state.sheet.period = asset.kind === "meme" ? "15M" : "1D";
   state.sheet.points = [];
   state.sheet.unavailable = false;
+  state.sheet.prevPrice = 0;
   state.sheet.token += 1;
   $("amountInput").value = "";
   $("tradeError").hidden = true;
 
-  syncPeriodButtons("sheetPeriods", "1D");
+  syncPeriodButtons("sheetPeriods", state.sheet.period);
   const sheet = $("tradeSheet");
   sheet.classList.add("open");
   sheet.setAttribute("aria-hidden", "false");
@@ -1128,7 +1251,7 @@ function openSheet(symbol) {
   syncBackButton();
   renderSheet();
   charts.sheet && charts.sheet.refresh();
-  loadSheetHistory();
+  loadSheetHistory(true);
   haptic("light");
 }
 
@@ -1138,6 +1261,7 @@ function closeSheet() {
   sheet.setAttribute("aria-hidden", "true");
   state.sheet.open = false;
   state.sheet.symbol = "";
+  state.sheet.prevPrice = 0;
   state.sheet.token += 1;
   $("tradeError").hidden = true;
   lockBody();
@@ -1154,13 +1278,25 @@ function renderSheet() {
   const change = quote ? Number(quote.changePct) || 0 : 0;
   const tone = classFor(change);
 
+  const isTurbo = Boolean(asset.turbo || (quote && quote.turbo));
   $("sheetMark").textContent = symbol.slice(0, 1);
+  $("sheetMark").className = "asset-mark" + (isTurbo ? " turbo" : "");
   $("sheetName").textContent = asset.name;
-  $("sheetMeta").textContent = symbol + " · " + asset.sector;
+  $("sheetMeta").textContent = symbol + " · " + asset.sector + (isTurbo ? " · ⚡ турбо" : "");
   $("sheetPrice").textContent = price ? money(price) : "—";
   const delta = $("sheetDelta");
   delta.textContent = price ? pct(change) : "нет цены";
   delta.className = "delta " + tone;
+  const turboNote = $("sheetTurbo");
+  if (turboNote) {
+    turboNote.hidden = !isTurbo;
+    turboNote.classList.toggle("hot", Boolean(isTurbo && change >= 100));
+    if (isTurbo) {
+      turboNote.textContent = change >= 100
+        ? "🔥 Памп идёт! Цена может обвалиться в любую секунду — фиксируйте прибыль."
+        : "⚡ Турбо: за минуту может дать ×1000 и обвалиться. Держите палец на «Продать».";
+    }
+  }
 
   const holding = holdingFor(symbol);
   const position = $("sheetPos");
@@ -1297,9 +1433,10 @@ async function executeTrade() {
   }
 
   const beforeQuests = new Set(state.quests.filter((quest) => quest.done).map((quest) => quest.code));
-  const profit = side === "sell" && holding
-    ? Math.round(body.qty * quote.priceCents) > Math.round(body.qty * holding.avgPriceCents)
-    : false;
+  const costCents = side === "sell" && holding ? Math.round(body.qty * holding.avgPriceCents) : 0;
+  const soldCents = side === "sell" ? Math.round(body.qty * quote.priceCents) : 0;
+  const profit = side === "sell" && holding ? soldCents > costCents : false;
+  const bigWin = profit && costCents > 0 && soldCents >= costCents * 3;
 
   state.busy = true;
   $("tradeError").hidden = true;
@@ -1318,7 +1455,8 @@ async function executeTrade() {
       : "Продано " + qtyText(trade.qty) + " " + symbol + " за " + money(trade.amountCents);
     toast(done, "ok");
     haptic("success");
-    if (profit) celebrate();
+    if (bigWin) celebrate(true);
+    else if (profit) celebrate(false);
 
     const unlocked = (data.quests || []).filter((quest) => quest.done && !beforeQuests.has(quest.code));
     if (unlocked.length) {
@@ -1709,7 +1847,7 @@ function hideOffline() {
 
 /* ---------------- effects ---------------- */
 
-function celebrate() {
+function celebrate(big) {
   if (REDUCED) return;
   const flash = $("flash");
   flash.classList.remove("bad");
@@ -1729,7 +1867,8 @@ function celebrate() {
 
   const colors = ["#35e0c0", "#8affdf", "#ffd76a", "#61a8ff", "#a68cff", "#3ce08d"];
   const particles = [];
-  for (let i = 0; i < 90; i += 1) {
+  const count = big ? 190 : 90;
+  for (let i = 0; i < count; i += 1) {
     const angle = (-Math.PI / 2) + (Math.random() - 0.5) * 2.4;
     const speed = 5 + Math.random() * 10;
     particles.push({

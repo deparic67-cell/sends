@@ -8,7 +8,7 @@
   />
   <meta name="theme-color" content="#07080c" />
   <title>SENDS — учебная биржа</title>
-  <link rel="stylesheet" href="styles.css?v=20261210a" />
+  <link rel="stylesheet" href="styles.css?v=20261210b" />
   <script>
     // Telegram SDK грузим в фоне, но не ждём дольше 2,5 с.
     // Без telegram.org игра всё равно запускается: initData берём из hash.
@@ -106,8 +106,6 @@
           </div>
         </section>
 
-        <div class="market-status" id="marketStatus" hidden></div>
-
         <div class="sec-head">
           <h2>Рынок</h2>
           <span class="hint" id="marketHint"></span>
@@ -116,7 +114,7 @@
         <div class="filters" id="marketFilters" role="tablist" aria-label="Фильтр активов">
           <button class="active" data-filter="all" type="button">Все</button>
           <button data-filter="crypto" type="button">Крипта</button>
-          <button data-filter="stock" type="button">Акции</button>
+          <button data-filter="meme" type="button">Мемы</button>
           <button data-filter="game" type="button">Валюты</button>
           <button data-filter="fav" type="button">★</button>
         </div>
@@ -414,8 +412,8 @@
           </article>
           <article class="card learn-card">
             <span class="learn-no">03</span>
-            <h3>Акции и режим рынка</h3>
-            <p>Акции торгуются по будням. Ночью и в выходные показываем последнюю цену и статус «рынок закрыт».</p>
+            <h3>Мемкоины — это риск</h3>
+            <p>CHAD, WOJAK, MOON, RUG и другие мемы двигаются очень быстро: за час могут дать +30% или −30%. Заходите только на сумму, которую не жалко потерять.</p>
           </article>
           <article class="card learn-card">
             <span class="learn-no">04</span>
@@ -446,8 +444,8 @@
 
         <section class="card info-card">
           <h3>SENDS</h3>
-          <p>Учебная биржа внутри Telegram. Покупайте и продавайте криптовалюты, акции и две игровые валюты — FABLE и AURA.</p>
-          <p>Цены крипты приходят с Kraken, акции — с Twelve Data. Игровые валюты считаются на сервере по общей формуле.</p>
+          <p>Учебная биржа внутри Telegram. Покупайте и продавайте криптовалюты, мемкоины и две игровые валюты — FABLE и AURA.</p>
+          <p>Цены крипты приходят с Kraken. Мемкоины и игровые валюты считаются на сервере по формулам — торги идут круглосуточно.</p>
         </section>
 
         <section class="card info-card warn">
@@ -579,6 +577,6 @@
       box.textContent = "Ошибка запуска: " + (event.message || "неизвестная") + ". Пришлите этот текст разработчику.";
     });
   </script>
-  <script src="app.js?v=20261210a"></script>
+  <script src="app.js?v=20261210b"></script>
 </body>
 </html>

@@ -699,10 +699,10 @@ svg {
   box-shadow: 0 0 18px rgba(var(--accent-rgb), 0.12);
 }
 
-.mark.stock {
-  background: rgba(97, 168, 255, 0.13);
-  border-color: rgba(97, 168, 255, 0.22);
-  box-shadow: 0 0 18px rgba(97, 168, 255, 0.12);
+.mark.meme {
+  background: rgba(255, 128, 90, 0.15);
+  border-color: rgba(255, 128, 90, 0.26);
+  box-shadow: 0 0 18px rgba(255, 128, 90, 0.14);
 }
 
 .mark.game {

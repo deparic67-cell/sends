@@ -277,8 +277,6 @@ const state = {
   assets: [],
   assetMap: {},
   quotes: {},
-  marketOpen: false,
-  stocksConfigured: true,
   player: null,
   holdings: [],
   stockCents: 0,
@@ -365,8 +363,6 @@ function applyState(data) {
     state.assetMap = map;
   }
   if (data.quotes) state.quotes = data.quotes;
-  if (typeof data.marketOpen === "boolean") state.marketOpen = data.marketOpen;
-  if (typeof data.stocksConfigured === "boolean") state.stocksConfigured = data.stocksConfigured;
   if (typeof data.serverTime === "number") state.serverTime = data.serverTime;
 
   state.player = data.player;
@@ -393,8 +389,6 @@ function applyState(data) {
 function applyQuotes(data) {
   if (!data || !data.quotes) return;
   state.quotes = data.quotes;
-  if (typeof data.marketOpen === "boolean") state.marketOpen = data.marketOpen;
-  if (typeof data.stocksConfigured === "boolean") state.stocksConfigured = data.stocksConfigured;
   if (typeof data.serverTime === "number") state.serverTime = data.serverTime;
   recomputeTotals();
   renderHero();
@@ -649,7 +643,7 @@ const charts = {};
 /* ---------------- rendering helpers ---------------- */
 
 function markClass(kind) {
-  return kind === "stock" ? "stock" : kind === "game" ? "game" : "";
+  return kind === "meme" ? "meme" : kind === "game" ? "game" : "";
 }
 
 function sparkPath(quote) {
@@ -707,8 +701,6 @@ function assetRow(asset, index, animate) {
   const subParts = [asset.symbol, asset.sector];
   if (!available) {
     subParts.push("данные недоступны");
-  } else if (asset.kind === "stock" && quote && quote.marketOpen === false) {
-    subParts.push('<span class="closed">рынок закрыт</span>');
   } else if (quote && quote.stale) {
     subParts.push("устарело");
   }
@@ -758,20 +750,10 @@ function renderMarket() {
 
   const hint = $("marketHint");
   if (filter === "crypto") hint.textContent = "24/7";
-  else if (filter === "stock") hint.textContent = !state.stocksConfigured ? "нет данных" : state.marketOpen ? "рынок открыт" : "рынок закрыт";
+  else if (filter === "meme") hint.textContent = "высокая волатильность";
   else if (filter === "game") hint.textContent = "игровые валюты";
   else if (filter === "fav") hint.textContent = state.favorites.length + " в избранном";
   else hint.textContent = state.assets.length + " инструментов";
-
-  const status = $("marketStatus");
-  if (filter === "stock" && (!state.stocksConfigured || !state.marketOpen)) {
-    status.hidden = false;
-    status.innerHTML = !state.stocksConfigured
-      ? "<b>Данные по акциям временно недоступны.</b> Крипта и игровые валюты работают в обычном режиме."
-      : "<b>Рынок акций закрыт.</b> Показываем последние цены. Торги идут по будням с 9:30 до 16:00 по Нью-Йорку.";
-  } else {
-    status.hidden = true;
-  }
 
   const animate = rowAnimated(list);
   if (!assets.length) {
@@ -1209,7 +1191,6 @@ function renderSheet() {
 function tradeBlockReason() {
   const quote = quoteFor(state.sheet.symbol);
   if (!quote || !quote.priceCents) return "Цена сейчас недоступна";
-  if (quote.kind === "stock" && quote.marketOpen === false) return "Рынок закрыт";
   if (quote.tradable === false) return "Сделки недоступны";
   return "";
 }

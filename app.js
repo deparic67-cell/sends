@@ -365,10 +365,11 @@ function applyState(data) {
   if (!data || !data.player) return;
 
   if (Array.isArray(data.assets) && data.assets.length) {
-    state.assets = data.assets;
     const map = {};
     for (const asset of data.assets) map[asset.symbol] = asset;
     state.assetMap = map;
+    // Архивные (скрытые) инструменты нужны только для старых позиций в портфеле.
+    state.assets = data.assets.filter((asset) => !asset.hidden);
   }
   if (data.quotes) state.quotes = data.quotes;
   if (typeof data.serverTime === "number") state.serverTime = data.serverTime;
@@ -565,7 +566,7 @@ function createChart(canvas, tip, options) {
       const height = Math.floor(rect.height);
       if (width < 8 || height < 8) return;
 
-      const dpr = Math.min(window.devicePixelRatio || 1, 2);
+      const dpr = Math.min(window.devicePixelRatio || 1, 3);
       if (canvas.width !== Math.floor(width * dpr) || canvas.height !== Math.floor(height * dpr)) {
         canvas.width = Math.floor(width * dpr);
         canvas.height = Math.floor(height * dpr);
@@ -581,9 +582,9 @@ function createChart(canvas, tip, options) {
         return;
       }
 
-      const padX = 4;
-      const padTop = 12;
-      const padBottom = 8;
+      const padX = 2;
+      const padTop = 10;
+      const padBottom = 6;
       let min = Infinity;
       let max = -Infinity;
       for (const point of points) {
@@ -592,19 +593,35 @@ function createChart(canvas, tip, options) {
         if (value > max) max = value;
       }
       if (!Number.isFinite(min) || !Number.isFinite(max)) return;
-      if (max === min) {
-        const shift = Math.max(1, Math.abs(max) * 0.003);
-        min -= shift;
-        max += shift;
+
+      // Если разброс цен в десятки раз (мемы!), линейная шкала превращает
+      // график в одну вертикальную палку — переключаемся на логарифмическую.
+      const useLog = min > 0 && max / min > 14;
+      let lo;
+      let hi;
+      if (useLog) {
+        lo = Math.log(min);
+        hi = Math.log(max);
+      } else {
+        if (max === min) {
+          const shift = Math.max(1, Math.abs(max) * 0.003);
+          min -= shift;
+          max += shift;
+        }
+        lo = min;
+        hi = max;
       }
-      const span = max - min || 1;
+      const span = hi - lo || 1;
       const plotW = width - padX * 2;
       const plotH = height - padTop - padBottom;
 
       const xAt = (index) => padX + (points.length === 1 ? plotW / 2 : (index / (points.length - 1)) * plotW);
-      const yAt = (value) => padTop + (1 - (value - min) / span) * plotH;
+      const yAt = (value) => {
+        const raw = useLog ? Math.log(Math.max(1, Number(value))) : Number(value);
+        return padTop + (1 - (raw - lo) / span) * plotH;
+      };
 
-      chart.geom = { width, height, padX, padTop, padBottom, min, max, plotW, plotH, xAt, yAt };
+      chart.geom = { width, height, padX, padTop, padBottom, min, max, lo, hi, useLog, plotW, plotH, xAt, yAt };
 
       // Сетка — очень тихая, чтобы не спорить с линией.
       ctx.save();
@@ -633,47 +650,72 @@ function createChart(canvas, tip, options) {
       const count = Math.max(2, Math.round(points.length * progress));
       const visible = points.slice(0, count);
 
+      const trace = (source) => {
+        ctx.beginPath();
+        ctx.moveTo(xAt(0), yAt(source[0].p));
+        for (let i = 1; i < source.length; i += 1) {
+          ctx.lineTo(xAt(i), yAt(source[i].p));
+        }
+      };
+
       // Заливка
       const gradient = ctx.createLinearGradient(0, padTop, 0, height);
-      gradient.addColorStop(0, "rgba(" + color + ",0.26)");
-      gradient.addColorStop(0.7, "rgba(" + color + ",0.05)");
+      gradient.addColorStop(0, "rgba(" + color + ",0.3)");
+      gradient.addColorStop(0.55, "rgba(" + color + ",0.07)");
       gradient.addColorStop(1, "rgba(" + color + ",0)");
-      ctx.beginPath();
-      ctx.moveTo(xAt(0), yAt(visible[0].p));
-      for (let i = 1; i < visible.length; i += 1) {
-        ctx.lineTo(xAt(i), yAt(visible[i].p));
-      }
+      trace(visible);
       ctx.lineTo(xAt(visible.length - 1), height - padBottom);
       ctx.lineTo(xAt(0), height - padBottom);
       ctx.closePath();
       ctx.fillStyle = gradient;
       ctx.fill();
 
-      // Линия
+      // Текущая цена — тонкая пунктирная линия уровня.
+      const lastY = yAt(last);
       ctx.save();
+      ctx.setLineDash([2, 6]);
+      ctx.lineWidth = 1;
+      ctx.strokeStyle = "rgba(" + color + ",0.32)";
       ctx.beginPath();
-      ctx.moveTo(xAt(0), yAt(visible[0].p));
-      for (let i = 1; i < visible.length; i += 1) {
-        ctx.lineTo(xAt(i), yAt(visible[i].p));
-      }
-      ctx.strokeStyle = "rgba(" + color + ",0.98)";
-      ctx.lineWidth = 2.1;
-      ctx.lineJoin = "round";
-      ctx.lineCap = "round";
-      ctx.shadowColor = "rgba(" + color + ",0.55)";
-      ctx.shadowBlur = 11;
+      ctx.moveTo(padX, lastY + 0.5);
+      ctx.lineTo(width - padX, lastY + 0.5);
       ctx.stroke();
       ctx.restore();
 
-      // Точка на конце
+      // Линия: сначала мягкое свечение, потом тонкий чёткий контур.
+      ctx.save();
+      ctx.lineJoin = "round";
+      ctx.lineCap = "round";
+      trace(visible);
+      ctx.strokeStyle = "rgba(" + color + ",0.2)";
+      ctx.lineWidth = 5;
+      ctx.shadowColor = "rgba(" + color + ",0.65)";
+      ctx.shadowBlur = 16;
+      ctx.stroke();
+      ctx.restore();
+
+      ctx.save();
+      ctx.lineJoin = "round";
+      ctx.lineCap = "round";
+      trace(visible);
+      ctx.strokeStyle = "rgb(" + color + ")";
+      ctx.lineWidth = 1.7;
+      ctx.stroke();
+      ctx.restore();
+
+      // Точка на конце — с мягким ореолом.
       const endX = xAt(visible.length - 1);
       const endY = yAt(visible[visible.length - 1].p);
       ctx.save();
       ctx.beginPath();
-      ctx.arc(endX, endY, 3.2, 0, Math.PI * 2);
+      ctx.arc(endX, endY, 5, 0, Math.PI * 2);
+      ctx.fillStyle = "rgba(" + color + ",0.18)";
+      ctx.fill();
+      ctx.beginPath();
+      ctx.arc(endX, endY, 2.6, 0, Math.PI * 2);
       ctx.fillStyle = "rgb(" + color + ")";
-      ctx.shadowColor = "rgba(" + color + ",0.8)";
-      ctx.shadowBlur = 14;
+      ctx.shadowColor = "rgba(" + color + ",0.9)";
+      ctx.shadowBlur = 12;
       ctx.fill();
       ctx.restore();
 
@@ -776,7 +818,7 @@ function sparkPath(quote) {
     return ((seed ^ (seed >>> 16)) >>> 0) / 4294967296;
   };
   const count = 14;
-  const start = 1 / (1 + change / 100);
+  const start = Math.max(0.01, Math.min(20, 1 / (1 + change / 100)));
   const values = [];
   for (let i = 0; i < count; i += 1) {
     const base = start + (1 - start) * (i / (count - 1));
@@ -870,10 +912,9 @@ function renderMarket() {
   else if (filter !== "all") assets = assets.filter((asset) => asset.kind === filter);
 
   const hint = $("marketHint");
-  if (filter === "crypto") hint.textContent = "24/7";
-  else if (filter === "meme") hint.textContent = "тик каждые 3 секунды";
-  else if (filter === "turbo") hint.textContent = "пампы до ×5000";
-  else if (filter === "game") hint.textContent = "игровые валюты";
+  if (filter === "meme") hint.textContent = "тик каждые 3 секунды";
+  else if (filter === "turbo") hint.textContent = "×100 за секунды";
+  else if (filter === "game") hint.textContent = "дорогие и стабильные";
   else if (filter === "fav") hint.textContent = state.favorites.length + " в избранном";
   else hint.textContent = state.assets.length + " инструментов";
 
@@ -912,7 +953,7 @@ function renderPortfolio() {
           <span class="mark ${markClass(asset.kind)}">${escapeHtml(holding.symbol.slice(0, 1))}</span>
           <span class="row-main">
             <b>${escapeHtml(asset.name || holding.name)}</b>
-            <span class="row-sub">${qtyText(holding.qty)} ${escapeHtml(holding.symbol)} · средняя ${money(holding.avgPriceCents)}</span>
+            <span class="row-sub">${qtyText(holding.qty)} ${escapeHtml(holding.symbol)} · средняя ${money(holding.avgPriceCents)}${asset.hidden ? " · архив" : ""}</span>
           </span>
           <span class="spark"></span>
           <span class="price">
@@ -1287,14 +1328,20 @@ function renderSheet() {
   const delta = $("sheetDelta");
   delta.textContent = price ? pct(change) : "нет цены";
   delta.className = "delta " + tone;
+  const isMeme = asset.kind === "meme";
   const turboNote = $("sheetTurbo");
   if (turboNote) {
-    turboNote.hidden = !isTurbo;
-    turboNote.classList.toggle("hot", Boolean(isTurbo && change >= 100));
-    if (isTurbo) {
-      turboNote.textContent = change >= 100
-        ? "🔥 Памп идёт! Цена может обвалиться в любую секунду — фиксируйте прибыль."
-        : "⚡ Турбо: за минуту может дать ×1000 и обвалиться. Держите палец на «Продать».";
+    const hot = Boolean(isMeme && change >= 100);
+    turboNote.hidden = !isMeme;
+    turboNote.classList.toggle("hot", hot);
+    if (isMeme) {
+      if (hot) {
+        turboNote.textContent = "🔥 Памп идёт! Цена может обвалиться в любую секунду — фиксируйте прибыль.";
+      } else if (isTurbo) {
+        turboNote.textContent = "⚡ Турбо-мем: может дать ×1000 за секунды и обвалиться в пол. Держите палец на «Продать».";
+      } else {
+        turboNote.textContent = "🎲 Непредсказуемый мем: может улететь в иксы, а может рухнуть в пол. Прибыль фиксируйте вручную.";
+      }
     }
   }
 

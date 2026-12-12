@@ -8,7 +8,7 @@
   />
   <meta name="theme-color" content="#07080c" />
   <title>SENDS — учебная биржа</title>
-  <link rel="stylesheet" href="styles.css?v=20261211a" />
+  <link rel="stylesheet" href="styles.css?v=20261212a" />
   <script>
     // Telegram SDK грузим в фоне, но не ждём дольше 2,5 с.
     // Без telegram.org игра всё равно запускается: initData берём из hash.
@@ -116,10 +116,9 @@
 
         <div class="filters" id="marketFilters" role="tablist" aria-label="Фильтр активов">
           <button class="active" data-filter="all" type="button">Все</button>
-          <button data-filter="crypto" type="button">Крипта</button>
           <button data-filter="meme" type="button">Мемы</button>
           <button data-filter="turbo" type="button">⚡ Турбо</button>
-          <button data-filter="game" type="button">Валюты</button>
+          <button data-filter="game" type="button">Стабильные</button>
           <button data-filter="fav" type="button">★</button>
         </div>
 
@@ -127,7 +126,7 @@
 
         <p class="legal">
           Учебная симуляция. Не является инвестиционной рекомендацией.
-          <span class="build">v2 · 11.12</span>
+          <span class="build">v2 · 12.12</span>
         </p>
       </section>
 
@@ -414,13 +413,13 @@
           </article>
           <article class="card learn-card">
             <span class="learn-no">02</span>
-            <h3>Крипта работает 24/7</h3>
-            <p>BTC, ETH, SOL, TON, XRP и DOGE торгуются круглосуточно. Цены обновляются с сервера.</p>
+            <h3>Стабильные валюты</h3>
+            <p>GRAM, FABLE и AURA — дорогие и спокойные: их цена почти не меняется. Это «тихая гавань», но больших иксов тут не будет.</p>
           </article>
           <article class="card learn-card">
             <span class="learn-no">03</span>
-            <h3>Мемкоины — это риск</h3>
-            <p>Цены обычных мемов обновляются каждые 3 секунды: за минуту может дать +30% или −30%. А BOOM и REKT — турбо: они способны дать ×1000 за минуту и тут же обвалиться. Успейте зафиксировать прибыль.</p>
+            <h3>Мемы — это хаос</h3>
+            <p>Мемкоины меняются каждые 3 секунды. Любой из них может дать ×100 за секунды и тут же рухнуть в пол — и дешёвый, и дорогой. Прибыль фиксируйте вручную, пока цена не обвалилась.</p>
           </article>
           <article class="card learn-card">
             <span class="learn-no">04</span>
@@ -451,8 +450,8 @@
 
         <section class="card info-card">
           <h3>SENDS</h3>
-          <p>Учебная биржа внутри Telegram. Покупайте и продавайте криптовалюты, мемкоины и две игровые валюты — FABLE и AURA.</p>
-          <p>Цены крипты приходят с Kraken. Мемкоины и игровые валюты считаются на сервере по формулам — торги идут круглосуточно.</p>
+          <p>Учебная биржа внутри Telegram. 15 непредсказуемых мемкоинов и три дорогие стабильные валюты — GRAM, FABLE и AURA.</p>
+          <p>Все цены считаются на сервере по формулам: мемы дёргаются каждые 3 секунды, стабильные валюты почти не двигаются. Торги идут круглосуточно.</p>
         </section>
 
         <section class="card info-card warn">
@@ -503,7 +502,7 @@
       <span class="asset-mark" id="sheetMark">B</span>
       <div class="sheet-title">
         <b id="sheetName">Bitcoin</b>
-        <span id="sheetMeta">BTC · Крипта</span>
+        <span id="sheetMeta">CHAD · Мемы</span>
       </div>
       <button class="icon-btn" id="sheetClose" type="button" aria-label="Закрыть">✕</button>
     </div>
@@ -589,6 +588,6 @@
       box.textContent = "Ошибка запуска: " + (event.message || "неизвестная") + ". Пришлите этот текст разработчику.";
     });
   </script>
-  <script src="app.js?v=20261211a"></script>
+  <script src="app.js?v=20261212a"></script>
 </body>
 </html>

@@ -368,14 +368,15 @@ svg {
   position: relative;
   border-radius: var(--radius);
   background:
-    linear-gradient(155deg, rgba(255, 255, 255, 0.062), rgba(255, 255, 255, 0.018) 58%, rgba(255, 255, 255, 0.03)),
-    var(--card);
-  border: 1px solid var(--line);
+    linear-gradient(158deg, rgba(255, 255, 255, 0.085), rgba(255, 255, 255, 0.018) 46%, rgba(255, 255, 255, 0.05)),
+    rgba(16, 20, 30, 0.52);
+  border: 1px solid rgba(255, 255, 255, 0.115);
   box-shadow:
-    0 18px 44px rgba(0, 0, 0, 0.32),
-    0 1px 0 rgba(255, 255, 255, 0.07) inset;
-  backdrop-filter: blur(18px);
-  -webkit-backdrop-filter: blur(18px);
+    0 26px 64px rgba(0, 0, 0, 0.46),
+    0 1px 0 rgba(255, 255, 255, 0.12) inset,
+    0 -1px 0 rgba(0, 0, 0, 0.35) inset;
+  backdrop-filter: blur(24px) saturate(145%);
+  -webkit-backdrop-filter: blur(24px) saturate(145%);
   overflow: hidden;
 }
 
@@ -463,12 +464,12 @@ svg {
 }
 
 .hero-chart {
-  height: 118px;
+  height: 146px;
   margin: 10px -4px 0;
 }
 
 .sheet-chart {
-  height: 172px;
+  height: 232px;
   margin: 4px -2px 0;
 }
 
@@ -2385,8 +2386,125 @@ svg {
 }
 
 @media (max-height: 720px) {
-  .sheet-chart { height: 138px; }
-  .hero-chart { height: 96px; }
+  .sheet-chart { height: 188px; }
+  .hero-chart { height: 116px; }
+}
+
+/* ---------------- автозакрытие позиций ---------------- */
+
+.auto-note {
+  grid-column: 1 / -1;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: 2px;
+  color: var(--warn);
+  font-size: 12px;
+  letter-spacing: 0.01em;
+}
+
+.auto-note b {
+  color: #ffd79a;
+  font-variant-numeric: tabular-nums;
+}
+
+/* ---------------- колесо фортуны ---------------- */
+
+.wheel-card {
+  padding: 20px 16px 18px;
+  text-align: center;
+}
+
+.wheel-wrap {
+  --size: min(76vw, 302px);
+  position: relative;
+  width: var(--size);
+  height: var(--size);
+  margin: 10px auto 16px;
+}
+
+.wheel {
+  position: absolute;
+  inset: 0;
+  border-radius: 50%;
+  overflow: hidden;
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  box-shadow:
+    0 0 0 7px rgba(255, 255, 255, 0.045),
+    0 26px 60px rgba(0, 0, 0, 0.55),
+    0 0 54px rgba(var(--accent-rgb), 0.18);
+  will-change: transform;
+}
+
+.wheel::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: 50%;
+  pointer-events: none;
+  background: radial-gradient(circle at 50% 30%, rgba(255, 255, 255, 0.22), transparent 46%);
+}
+
+.wheel-label {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  font-size: 13px;
+  font-weight: 800;
+  color: #fff;
+  text-shadow: 0 1px 4px rgba(0, 0, 0, 0.6);
+  transform:
+    translate(-50%, -50%)
+    rotate(var(--a))
+    translateY(calc(var(--size) * -0.345))
+    rotate(calc(-1 * var(--a)));
+}
+
+.wheel-pointer {
+  position: absolute;
+  top: -4px;
+  left: 50%;
+  z-index: 4;
+  width: 0;
+  height: 0;
+  transform: translateX(-50%);
+  border-left: 11px solid transparent;
+  border-right: 11px solid transparent;
+  border-top: 19px solid var(--accent);
+  filter: drop-shadow(0 0 10px rgba(var(--accent-rgb), 0.85));
+}
+
+.wheel-hub {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  z-index: 3;
+  display: grid;
+  place-items: center;
+  width: 64px;
+  height: 64px;
+  margin: -32px 0 0 -32px;
+  border-radius: 50%;
+  font-size: 24px;
+  color: var(--accent);
+  background: radial-gradient(circle at 34% 28%, #1c2434, #090c13 72%);
+  border: 1px solid rgba(255, 255, 255, 0.2);
+  box-shadow:
+    0 12px 30px rgba(0, 0, 0, 0.62),
+    0 0 22px rgba(var(--accent-rgb), 0.22) inset;
+}
+
+.wheel-result {
+  min-height: 21px;
+  margin: 2px 0 12px;
+  font-weight: 700;
+  color: var(--text);
+}
+
+.wheel-note {
+  margin: 10px 0 0;
+  color: var(--muted);
+  font-size: 12.5px;
 }
 
 /* ---------------- уважение к настройкам движения ---------------- */

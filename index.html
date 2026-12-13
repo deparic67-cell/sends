@@ -8,7 +8,7 @@
   />
   <meta name="theme-color" content="#07080c" />
   <title>SENDS — учебная биржа</title>
-  <link rel="stylesheet" href="styles.css?v=20261212a" />
+  <link rel="stylesheet" href="styles.css?v=20261213a" />
   <script>
     // Telegram SDK грузим в фоне, но не ждём дольше 2,5 с.
     // Без telegram.org игра всё равно запускается: initData берём из hash.
@@ -126,7 +126,7 @@
 
         <p class="legal">
           Учебная симуляция. Не является инвестиционной рекомендацией.
-          <span class="build">v2 · 12.12</span>
+          <span class="build">v2 · 13.12</span>
         </p>
       </section>
 
@@ -247,6 +247,11 @@
             <span class="menu-text"><b>Избранное</b><i>Список наблюдения</i></span>
             <span class="chev">›</span>
           </button>
+          <button class="menu-item" data-open="wheel" type="button">
+            <span class="menu-icon">✺</span>
+            <span class="menu-text"><b>Колесо фортуны</b><i>Приз до $1 000 раз в 24 часа</i></span>
+            <span class="chev">›</span>
+          </button>
           <button class="menu-item" data-open="learn" type="button">
             <span class="menu-icon">▤</span>
             <span class="menu-text"><b>Обучение</b><i>6 коротких карточек</i></span>
@@ -258,6 +263,28 @@
             <span class="chev">›</span>
           </button>
         </div>
+
+        <p class="legal">Учебная симуляция. Не является инвестиционной рекомендацией.</p>
+      </section>
+
+      <!-- ================= КОЛЕСО ФОРТУНЫ ================= -->
+      <section class="screen sub" id="screen-wheel" aria-label="Колесо фортуны">
+        <div class="sub-head">
+          <button class="icon-btn back" type="button" data-back="more" aria-label="Назад">‹</button>
+          <h1>Колесо фортуны</h1>
+          <span></span>
+        </div>
+
+        <section class="card wheel-card">
+          <div class="wheel-wrap">
+            <div class="wheel-pointer" aria-hidden="true"></div>
+            <div class="wheel" id="wheelDisc"></div>
+            <div class="wheel-hub" aria-hidden="true">★</div>
+          </div>
+          <div class="wheel-result" id="wheelResult">Один бесплатный прокрут в 24 часа</div>
+          <button class="primary" id="spinBtn" type="button">Крутить бесплатно</button>
+          <p class="wheel-note" id="wheelNote">Призы: $10 · $50 · $100 · $250 · $500 · $1000</p>
+        </section>
 
         <p class="legal">Учебная симуляция. Не является инвестиционной рекомендацией.</p>
       </section>
@@ -413,13 +440,13 @@
           </article>
           <article class="card learn-card">
             <span class="learn-no">02</span>
-            <h3>Стабильные валюты</h3>
-            <p>GRAM, FABLE и AURA — дорогие и спокойные: их цена почти не меняется. Это «тихая гавань», но больших иксов тут не будет.</p>
+            <h3>Стабильные акции</h3>
+            <p>FABLE и AURA — дорогие и плавные. Они ходят медленной волной: могут постепенно дать ×2 или ×0.5. Без резких свечей, но и без мгновенных иксов.</p>
           </article>
           <article class="card learn-card">
             <span class="learn-no">03</span>
-            <h3>Мемы — это хаос</h3>
-            <p>Мемкоины меняются каждые 3 секунды. Любой из них может дать ×100 за секунды и тут же рухнуть в пол — и дешёвый, и дорогой. Прибыль фиксируйте вручную, пока цена не обвалилась.</p>
+            <h3>Позиция закрывается сама</h3>
+            <p>После покупки у позиции есть срок жизни: 40–150 секунд. Досрочно она закроется на +100% или −50% от цены входа. Дальше — пауза 1–2 минуты на этот инструмент.</p>
           </article>
           <article class="card learn-card">
             <span class="learn-no">04</span>
@@ -450,8 +477,8 @@
 
         <section class="card info-card">
           <h3>SENDS</h3>
-          <p>Учебная биржа внутри Telegram. 15 непредсказуемых мемкоинов и три дорогие стабильные валюты — GRAM, FABLE и AURA.</p>
-          <p>Все цены считаются на сервере по формулам: мемы дёргаются каждые 3 секунды, стабильные валюты почти не двигаются. Торги идут круглосуточно.</p>
+          <p>Учебная биржа внутри Telegram: 5 турбо-мемов и 2 стабильные акции — FABLE и AURA.</p>
+          <p>Цены считает сервер. Любая позиция закрывается сама: по таймеру или на +100%/−50%. Раз в сутки можно крутить колесо фортуны с призом до $1 000.</p>
         </section>
 
         <section class="card info-card warn">
@@ -588,6 +615,6 @@
       box.textContent = "Ошибка запуска: " + (event.message || "неизвестная") + ". Пришлите этот текст разработчику.";
     });
   </script>
-  <script src="app.js?v=20261212a"></script>
+  <script src="app.js?v=20261213a"></script>
 </body>
 </html>

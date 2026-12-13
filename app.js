@@ -280,9 +280,13 @@ const state = {
   ready: false,
   active: "market",
   serverTime: 0,
+  clockSkew: 0,
   assets: [],
   assetMap: {},
   quotes: {},
+  cooldowns: {},
+  wheel: null,
+  wheelBusy: false,
   player: null,
   holdings: [],
   stockCents: 0,
@@ -333,7 +337,16 @@ function quoteFor(symbol) {
 }
 
 function isSub(name) {
-  return ["profile", "shop", "friends", "favorites", "learn", "about"].includes(name);
+  return ["profile", "shop", "friends", "favorites", "learn", "about", "wheel"].includes(name);
+}
+
+function serverNow() {
+  return Date.now() + (state.clockSkew || 0);
+}
+
+function cooldownLeft(symbol) {
+  const until = Number(state.cooldowns[symbol] || 0);
+  return until > 0 ? Math.max(0, until - serverNow()) : 0;
 }
 
 function recomputeTotals() {
@@ -372,7 +385,11 @@ function applyState(data) {
     state.assets = data.assets.filter((asset) => !asset.hidden);
   }
   if (data.quotes) state.quotes = data.quotes;
-  if (typeof data.serverTime === "number") state.serverTime = data.serverTime;
+  if (typeof data.serverTime === "number") {
+    state.serverTime = data.serverTime;
+    state.clockSkew = data.serverTime - Date.now();
+  }
+  if (data.cooldowns && typeof data.cooldowns === "object") state.cooldowns = data.cooldowns;
 
   state.player = data.player;
   if (Array.isArray(data.holdings)) state.holdings = data.holdings;
@@ -387,6 +404,17 @@ function applyState(data) {
   if (data.cosmetics && Array.isArray(data.cosmetics.frames)) state.cosmetics = data.cosmetics;
   if (data.referral) state.referral = data.referral;
   if (Array.isArray(data.quests)) state.quests = data.quests;
+
+  if (Array.isArray(data.autoClosed) && data.autoClosed.length) {
+    const total = data.autoClosed.reduce((sum, item) => sum + Number(item.pnlCents || 0), 0);
+    const first = data.autoClosed[0];
+    const sign = total >= 0 ? "+" : "−";
+    toast(
+      "Автозакрытие " + escapeHtml(first.symbol) + ": " + sign + money(Math.abs(total)),
+      total >= 0 ? "ok" : "bad"
+    );
+    haptic(total >= 0 ? "success" : "error");
+  }
 
   recomputeTotals();
   state.ready = true;
@@ -416,6 +444,9 @@ function applyQuotes(data) {
     renderSheet();
     flashSheetPrice();
     liveSheetTick();
+  }
+  if (state.holdings.some((holding) => holding.exitAt && holding.exitAt <= serverNow())) {
+    sync(true);
   }
 }
 
@@ -866,6 +897,10 @@ function assetRow(asset, index, animate) {
   } else if (quote && quote.stale) {
     subParts.push("устарело");
   }
+  const cool = cooldownLeft(asset.symbol);
+  if (cool > 0) {
+    subParts.push(`<span data-cooldown="${state.cooldowns[asset.symbol]}">⏳ ${clockText(cool)}</span>`);
+  }
 
   return `
     <div class="asset-row${animate}" data-symbol="${escapeHtml(asset.symbol)}" role="button" tabindex="0" style="--i:${index}">
@@ -953,7 +988,7 @@ function renderPortfolio() {
           <span class="mark ${markClass(asset.kind)}">${escapeHtml(holding.symbol.slice(0, 1))}</span>
           <span class="row-main">
             <b>${escapeHtml(asset.name || holding.name)}</b>
-            <span class="row-sub">${qtyText(holding.qty)} ${escapeHtml(holding.symbol)} · средняя ${money(holding.avgPriceCents)}${asset.hidden ? " · архив" : ""}</span>
+            <span class="row-sub">${qtyText(holding.qty)} ${escapeHtml(holding.symbol)} · средняя ${money(holding.avgPriceCents)}${asset.hidden ? " · архив" : ""}${holding.exitAt ? ` · <span class="timer" data-exit="${holding.exitAt}">⏳ ${clockText(holding.exitAt - serverNow())}</span>` : ""}</span>
           </span>
           <span class="spark"></span>
           <span class="price">
@@ -1332,25 +1367,36 @@ function renderSheet() {
   const turboNote = $("sheetTurbo");
   if (turboNote) {
     const hot = Boolean(isMeme && change >= 100);
-    turboNote.hidden = !isMeme;
+    const live = holdingFor(symbol);
+    const left = live && live.exitAt ? clockText(live.exitAt - serverNow()) : "";
+    turboNote.hidden = false;
     turboNote.classList.toggle("hot", hot);
     if (isMeme) {
       if (hot) {
-        turboNote.textContent = "🔥 Памп идёт! Цена может обвалиться в любую секунду — фиксируйте прибыль.";
+        turboNote.textContent = "🔥 Памп идёт! Позиция может закрыться в любой момент — на +100% или по таймеру.";
       } else if (isTurbo) {
-        turboNote.textContent = "⚡ Турбо-мем: может дать ×1000 за секунды и обвалиться в пол. Держите палец на «Продать».";
+        turboNote.textContent = "⚡ Турбо-мем: позиция закроется сама через " + (left || "40–150 с") + " или на +100%/−50%.";
       } else {
-        turboNote.textContent = "🎲 Непредсказуемый мем: может улететь в иксы, а может рухнуть в пол. Прибыль фиксируйте вручную.";
+        turboNote.textContent = "🎲 Позиция закроется сама по таймеру или на +100%/−50%.";
       }
+    } else {
+      turboNote.textContent = "🕒 Спокойная акция: позиция закроется сама через " + (left || "40–150 с") + " или на +100%/−50%.";
     }
   }
 
   const holding = holdingFor(symbol);
   const position = $("sheetPos");
+  const cool = cooldownLeft(symbol);
   if (holding && holding.qty > 0) {
+    const left = holding.exitAt ? Math.max(0, holding.exitAt - serverNow()) : 0;
     position.innerHTML = `
       <span>У вас <b>${qtyText(holding.qty)}</b> ${escapeHtml(symbol)}</span>
-      <span>${money(holding.valueCents)} · <i class="${classFor(holding.pnlPct)}">${pct(holding.pnlPct)}</i></span>`;
+      <span>${money(holding.valueCents)} · <i class="${classFor(holding.pnlPct)}">${pct(
+        holding.pnlPct
+      )}</i></span>
+      ${holding.exitAt ? `<span class="auto-note">⏳ закроется сама через <b data-exit="${holding.exitAt}">${clockText(left)}</b></span>` : ""}`;
+  } else if (cool > 0) {
+    position.innerHTML = `<span class="auto-note">⏳ Пауза после автозакрытия: <b data-cooldown="${state.cooldowns[symbol]}">${clockText(cool)}</b></span>`;
   } else {
     position.innerHTML = `<span>У вас нет этого актива.</span>`;
   }
@@ -1371,18 +1417,64 @@ function renderSheet() {
   updateAction();
 }
 
+function clockText(ms) {
+  const total = Math.max(0, Math.ceil(ms / 1000));
+  const m = Math.floor(total / 60);
+  const s = total % 60;
+  return m + ":" + String(s).padStart(2, "0");
+}
+
+function waitText(ms) {
+  const total = Math.max(0, Math.ceil(ms / 1000));
+  if (total >= 3600) {
+    const h = Math.floor(total / 3600);
+    const m = Math.floor((total % 3600) / 60);
+    return h + " ч" + (m > 0 ? " " + m + " мин" : "");
+  }
+  return clockText(ms);
+}
+
+/* Раз в секунду обновляем таймеры позиций и пауз, не перерисовывая списки. */
+function tickTimers() {
+  if (!state.ready) return;
+  let due = false;
+  document.querySelectorAll("[data-exit]").forEach((el) => {
+    const left = Number(el.dataset.exit) - serverNow();
+    if (left <= 0) due = true;
+    el.textContent = clockText(left);
+  });
+  document.querySelectorAll("[data-cooldown]").forEach((el) => {
+    const left = Number(el.dataset.cooldown) - serverNow();
+    el.textContent = clockText(left);
+    if (left <= 0) {
+      const note = el.closest(".auto-note");
+      if (note) note.remove();
+    }
+  });
+  if (due && !state.syncing) sync(true);
+}
+
 function tradeBlockReason() {
   const quote = quoteFor(state.sheet.symbol);
   if (!quote || !quote.priceCents) return "Цена сейчас недоступна";
   if (quote.tradable === false) return "Сделки недоступны";
+  if (state.sheet.side === "buy" && cooldownLeft(state.sheet.symbol) > 0) {
+    return "Пауза " + Math.ceil(cooldownLeft(state.sheet.symbol) / 1000) + " с";
+  }
+  const asset = state.assetMap[state.sheet.symbol];
+  if (state.sheet.side === "buy" && asset && asset.hidden) return "Только продажа (архив)";
   return "";
+}
+
+function maxStakeCents() {
+  return 500000;
 }
 
 function buildChips(holding) {
   const chips = $("chips");
   if (state.sheet.side === "buy") {
-    const cash = Number(state.player && state.player.cashCents) || 0;
-    const values = [1000, 2500, 5000, 10000].filter((value) => value <= cash);
+    const cash = Math.min(Number(state.player && state.player.cashCents) || 0, maxStakeCents());
+    const values = [1000, 5000, 10000, 50000, 100000, 500000].filter((value) => value <= cash);
     let html = values
       .map((value) => `<button class="chip" data-amount="${value}" type="button">$${value / 100}</button>`)
       .join("");
@@ -1417,14 +1509,16 @@ function updateAction() {
   if (side === "buy") {
     const amount = Math.round(parseNumber(input.value) * 100);
     const cash = Number(state.player.cashCents) || 0;
+    const stake = Math.min(cash, maxStakeCents());
     button.textContent = amount >= 100 ? "Купить на " + money(amount) : "Купить";
-    button.disabled = state.busy || blocked || cash < 100 || !(amount >= 100);
+    button.disabled = state.busy || blocked || stake < 100 || !(amount >= 100) || amount > stake;
     if (blocked) button.textContent = blocked;
-    else if (cash < 100) button.textContent = "Недостаточно денег";
+    else if (stake < 100) button.textContent = "Недостаточно денег";
+    else if (amount > stake) button.textContent = "Максимум $5 000 в позицию";
     if (price > 0 && amount >= 100) {
       estimate.innerHTML = `Получите ≈ <b>${qtyText(amount / price)} ${escapeHtml(symbol)}</b> по ${money(price)}`;
     } else {
-      estimate.innerHTML = `Мин. сумма — <b>$1</b>. Цена: <b>${price ? money(price) : "—"}</b>`;
+      estimate.innerHTML = `Мин. сумма — <b>$1</b>, макс. позиция — <b>$5 000</b>.`;
     }
   } else {
     const typed = parseNumber(input.value);
@@ -1468,6 +1562,10 @@ async function executeTrade() {
       showTradeError("Недостаточно денег");
       return;
     }
+    if (amount > maxStakeCents()) {
+      showTradeError("Максимум $5 000 в одну позицию");
+      return;
+    }
     body = { symbol, side: "buy", amountCents: amount };
   } else {
     if (!holding || holding.qty <= 0) {
@@ -1498,7 +1596,8 @@ async function executeTrade() {
 
     const trade = data.trade || {};
     const done = side === "buy"
-      ? "Куплено " + qtyText(trade.qty) + " " + symbol + " за " + money(trade.amountCents)
+      ? "Куплено " + qtyText(trade.qty) + " " + symbol + " за " + money(trade.amountCents) +
+        (trade.exitAt ? " · закроется через " + clockText(trade.exitAt - serverNow()) : "")
       : "Продано " + qtyText(trade.qty) + " " + symbol + " за " + money(trade.amountCents);
     toast(done, "ok");
     haptic("success");
@@ -1799,6 +1898,108 @@ async function toggleFavorite(symbol, on) {
   }
 }
 
+/* ---------------- колесо фортуны ---------------- */
+
+const WHEEL_COLORS = ["#2ee6b0", "#7c5cff", "#ffd166", "#ff5f7c", "#4cc9f0", "#b388ff"];
+
+function buildWheelDisc(prizes) {
+  const disc = $("wheelDisc");
+  if (!disc || !prizes.length) return;
+  const key = prizes.join(",");
+  if (disc.dataset.built === key) return;
+  disc.dataset.built = key;
+  const n = prizes.length;
+  const seg = 360 / n;
+  const stops = prizes.map((_, i) => {
+    const color = WHEEL_COLORS[i % WHEEL_COLORS.length];
+    return color + " " + i * seg + "deg " + (i + 1) * seg + "deg";
+  });
+  disc.style.background = "conic-gradient(" + stops.join(",") + ")";
+  disc.innerHTML = prizes
+    .map(
+      (cents, i) =>
+        `<span class="wheel-label" style="--a:${i * seg + seg / 2}deg">$${Math.round(cents / 100)}</span>`
+    )
+    .join("");
+}
+
+function renderWheel() {
+  const wheel = state.wheel;
+  if (!wheel) return;
+  buildWheelDisc(wheel.prizes || []);
+  const left = Math.max(0, Number(wheel.nextAt || 0) - serverNow());
+  const can = left <= 0;
+  const button = $("spinBtn");
+  if (button) {
+    button.disabled = state.wheelBusy || !can;
+    button.textContent = state.wheelBusy
+      ? "Крутим…"
+      : can
+        ? "Крутить бесплатно"
+        : "Следующая через " + waitText(left);
+  }
+  const note = $("wheelNote");
+  if (note) {
+    note.textContent = wheel.lastPrizeCents
+      ? "Прошлый приз: " + money(wheel.lastPrizeCents) + " · всего выиграно " + money(wheel.totalCents || 0)
+      : "Призы: $10 · $50 · $100 · $250 · $500 · $1000";
+  }
+}
+
+async function loadWheel() {
+  try {
+    const data = await api("/api/v2/wheel", {});
+    state.wheel = data;
+    renderWheel();
+  } catch (error) {
+    toast(errorText(error), "bad");
+  }
+}
+
+async function spinWheel() {
+  if (state.wheelBusy) return;
+  const wheel = state.wheel;
+  const left = Math.max(0, Number(wheel && wheel.nextAt ? wheel.nextAt : 0) - serverNow());
+  if (left > 0) return;
+
+  state.wheelBusy = true;
+  renderWheel();
+  const disc = $("wheelDisc");
+  try {
+    const data = await api("/api/v2/wheel/spin", {});
+    state.wheel = data;
+    const prizes = data.prizes || [];
+    const index = Math.max(0, prizes.indexOf(data.prizeCents));
+    const seg = 360 / prizes.length;
+    const current = Number(disc.dataset.rotation || 0);
+    const desired = (360 - (index * seg + seg / 2)) % 360;
+    const delta = 360 * 5 + ((desired - (current % 360)) + 360) % 360;
+    const target = current + delta;
+    disc.dataset.rotation = String(target);
+    disc.style.transition = REDUCED ? "none" : "transform 2.6s cubic-bezier(.12,.78,.16,1)";
+    disc.style.transform = "rotate(" + target + "deg)";
+    haptic("light");
+    const reveal = () => {
+      applyState(data);
+      state.wheel = data;
+      toast("Приз: " + money(data.prizeCents), "ok");
+      celebrate(true);
+      haptic("success");
+      renderWheel();
+    };
+    if (REDUCED) reveal();
+    else setTimeout(reveal, 2700);
+    const result = $("wheelResult");
+    if (result) result.textContent = "Выпало: " + money(data.prizeCents);
+  } catch (error) {
+    toast(errorText(error), "bad");
+    haptic("error");
+  } finally {
+    state.wheelBusy = false;
+    renderWheel();
+  }
+}
+
 /* ---------------- navigation ---------------- */
 
 function syncPeriodButtons(id, period) {
@@ -1856,6 +2057,10 @@ function go(name) {
     loadReferral();
   }
   if (name === "favorites") renderFavorites();
+  if (name === "wheel") {
+    renderWheel();
+    loadWheel();
+  }
 }
 
 /* ---------------- toast / boot / offline ---------------- */
@@ -2039,6 +2244,9 @@ function wire() {
 
   const meCard = $("meCard");
   if (meCard) meCard.addEventListener("click", () => go("profile"));
+
+  const spinBtn = $("spinBtn");
+  if (spinBtn) spinBtn.addEventListener("click", spinWheel);
 
   $("toMarket").addEventListener("click", () => go("market"));
   $("favToMarket").addEventListener("click", () => go("market"));
@@ -2271,7 +2479,9 @@ function startTicker() {
     setInterval(() => {
       if (document.visibilityState !== "visible" || !state.ready) return;
       if (state.active === "leaders" && Date.now() - state.leadersAt > LEADERS_TTL) loadLeaders(false);
-    }, 8000)
+      if (state.active === "wheel") renderWheel();
+      tickTimers();
+    }, 1000)
   );
 }
 

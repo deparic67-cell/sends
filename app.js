@@ -335,6 +335,7 @@ const state = {
   },
   busy: false,
   syncing: false,
+  marketBusy: false,
   lastSync: 0,
   timers: []
 };
@@ -441,9 +442,12 @@ function applyQuotes(data) {
   if (typeof data.serverTime === "number") state.serverTime = data.serverTime;
   recomputeTotals();
   renderHero();
-  renderMarket();
-  renderPortfolio();
-  flashMarketPrices(previous);
+  // Обновляем только видимые списки: скрытые экраны не тратят кадры.
+  if (screenActive("market") || state.sheet.open) {
+    renderMarket();
+    flashMarketPrices(previous);
+  }
+  if (screenActive("portfolio")) renderPortfolio();
   appendLiveEquity(state.equity, charts.equity);
   appendLiveEquity(state.portfolio, charts.portfolio);
   if (state.sheet.open) {
@@ -542,6 +546,7 @@ function createChart(canvas, tip, options) {
     geom: null,
     animStart: 0,
     raf: 0,
+    pending: 0,
     color: "accent",
     setData(points, period, color) {
       if (chart.raf) {
@@ -594,7 +599,14 @@ function createChart(canvas, tip, options) {
       chart.draw();
     },
     draw() {
-      if (!canvas) return;
+      if (!canvas || chart.pending) return;
+      // Несколько вызовов за кадр схлопываются в одну отрисовку.
+      chart.pending = requestAnimationFrame(() => {
+        chart.pending = 0;
+        chart.paint();
+      });
+    },
+    paint() {
       const rect = canvas.getBoundingClientRect();
       const width = Math.floor(rect.width);
       const height = Math.floor(rect.height);
@@ -798,7 +810,10 @@ function createChart(canvas, tip, options) {
       }
 
       if (progress < 1) {
-        chart.raf = requestAnimationFrame(() => chart.draw());
+        chart.pending = requestAnimationFrame(() => {
+          chart.pending = 0;
+          chart.paint();
+        });
       } else {
         chart.animStart = 0;
       }
@@ -904,6 +919,22 @@ function settleRows(container) {
   container.dataset.ready = "1";
 }
 
+function assetSubHtml(asset) {
+  const quote = quoteFor(asset.symbol);
+  const available = quote && quote.priceCents;
+  const isRisk = asset.kind === "risk" || asset.gold;
+  const locked = isRisk && !riskUnlocked();
+  const parts = [asset.symbol, asset.sector];
+  if (isRisk) parts.push(locked ? "🔒 нужен баланс $500 000" : "0,5% ×100 · 40% ноль");
+  else if (asset.kind === "meme") parts.push("5% обнуление");
+  else if (asset.kind === "game") parts.push("без обнуления");
+  if (!available) parts.push("данные недоступны");
+  else if (quote && quote.stale) parts.push("устарело");
+  const cool = cooldownLeft(asset.symbol);
+  if (cool > 0) parts.push(`<span data-cooldown="${state.cooldowns[asset.symbol]}">⏳ ${clockText(cool)}</span>`);
+  return parts.map((part) => (part.indexOf("<") === 0 ? part : escapeHtml(part))).join(" · ");
+}
+
 function assetRow(asset, index, animate) {
   const quote = quoteFor(asset.symbol);
   const favorite = state.favorites.includes(asset.symbol);
@@ -915,30 +946,13 @@ function assetRow(asset, index, animate) {
   const path = sparkPath(quote);
   const isRisk = asset.kind === "risk" || asset.gold;
   const locked = isRisk && !riskUnlocked();
-  const subParts = [asset.symbol, asset.sector];
-  if (isRisk) {
-    subParts.push(locked ? "🔒 нужен баланс $500 000" : "0,5% ×100 · 40% ноль");
-  } else if (asset.kind === "meme") {
-    subParts.push("5% обнуление");
-  } else if (asset.kind === "game") {
-    subParts.push("без обнуления");
-  }
-  if (!available) {
-    subParts.push("данные недоступны");
-  } else if (quote && quote.stale) {
-    subParts.push("устарело");
-  }
-  const cool = cooldownLeft(asset.symbol);
-  if (cool > 0) {
-    subParts.push(`<span data-cooldown="${state.cooldowns[asset.symbol]}">⏳ ${clockText(cool)}</span>`);
-  }
 
   return `
     <div class="asset-row${isRisk ? " risk" : ""}${locked ? " locked" : ""}${animate}" data-symbol="${escapeHtml(asset.symbol)}" role="button" tabindex="0" style="--i:${index}">
       <span class="mark ${markClass(asset.kind)}">${escapeHtml(asset.symbol.slice(0, 1))}</span>
       <span class="row-main">
         <b>${escapeHtml(asset.name)}${isRisk ? '<i class="gold-tag">GOLD</i>' : ""}</b>
-        <span class="row-sub">${subParts.map((part) => (part.indexOf("<") === 0 ? part : escapeHtml(part))).join(" · ")}</span>
+        <span class="row-sub">${assetSubHtml(asset)}</span>
       </span>
       <span class="spark ${isRisk ? "gold" : tone}">
         <svg viewBox="0 0 58 26" preserveAspectRatio="none" aria-hidden="true"><path d="${path}"></path></svg>
@@ -965,6 +979,11 @@ function riskUnlocked() {
   return Number(state.player && state.player.cashCents) >= riskUnlockCents();
 }
 
+function screenActive(name) {
+  const screen = $("screen-" + name);
+  return Boolean(screen && screen.classList.contains("active"));
+}
+
 function renderHero() {
   if (!state.player) return;
   $("equityValue").textContent = money(state.equityCents);
@@ -975,41 +994,132 @@ function renderHero() {
   $("stockValue").textContent = money(state.stockCents);
 }
 
+let marketFilterButtons = null;
+
+function marketFilterButtonsList() {
+  if (!marketFilterButtons) {
+    marketFilterButtons = Array.from(document.querySelectorAll("#marketFilters button"));
+  }
+  return marketFilterButtons;
+}
+
+function marketAssets() {
+  const assets = state.assets;
+  switch (state.filter) {
+    case "fav":
+      return assets.filter((asset) => state.favorites.includes(asset.symbol));
+    case "low":
+      return assets.filter((asset) => asset.kind === "meme" && !asset.hidden);
+    case "stable":
+      return assets.filter((asset) => asset.kind === "game" && !asset.hidden);
+    case "risk":
+      return assets.filter((asset) => asset.kind === "risk" && !asset.hidden);
+    case "all":
+      return assets;
+    default:
+      return assets.filter((asset) => asset.kind === state.filter);
+  }
+}
+
+function marketEmptyHtml() {
+  return state.filter === "fav"
+    ? `<div class="empty"><div class="empty-icon">☆</div><div class="empty-title">Список пуст</div><div class="empty-sub">Нажмите звёздочку у актива на рынке.</div></div>`
+    : `<div class="empty"><div class="empty-title">Ничего не найдено</div><div class="empty-sub">Попробуйте другой фильтр.</div></div>`;
+}
+
 function renderMarket() {
   const list = $("assetList");
   if (!list) return;
 
-  document.querySelectorAll("#marketFilters button").forEach((button) => {
+  for (const button of marketFilterButtonsList()) {
     const active = button.dataset.filter === state.filter;
-    button.classList.toggle("active", active);
+    if (button.classList.contains("active") !== active) button.classList.toggle("active", active);
     button.setAttribute("aria-selected", active ? "true" : "false");
-  });
-
-  const filter = state.filter;
-  let assets = state.assets;
-  if (filter === "fav") assets = assets.filter((asset) => state.favorites.includes(asset.symbol));
-  else if (filter === "low") assets = assets.filter((asset) => asset.kind === "meme" && !asset.hidden);
-  else if (filter === "stable") assets = assets.filter((asset) => asset.kind === "game" && !asset.hidden);
-  else if (filter === "risk") assets = assets.filter((asset) => asset.kind === "risk" && !asset.hidden);
-  else if (filter !== "all") assets = assets.filter((asset) => asset.kind === filter);
+  }
 
   const hint = $("marketHint");
-  if (filter === "low") hint.textContent = "5% шанс обнуления";
-  else if (filter === "stable") hint.textContent = "без обнуления";
-  else if (filter === "risk") hint.textContent = riskUnlocked() ? "×100 или ноль" : "нужен баланс $500 000";
-  else if (filter === "fav") hint.textContent = state.favorites.length + " в избранном";
+  if (state.filter === "low") hint.textContent = "5% шанс обнуления";
+  else if (state.filter === "stable") hint.textContent = "без обнуления";
+  else if (state.filter === "risk") hint.textContent = riskUnlocked() ? "×100 или ноль" : "нужен баланс $500 000";
+  else if (state.filter === "fav") hint.textContent = state.favorites.length + " в избранном";
   else hint.textContent = state.assets.length + " инструментов";
 
-  const animate = rowAnimated(list);
-  if (!assets.length) {
-    list.innerHTML = filter === "fav"
-      ? `<div class="empty"><div class="empty-icon">☆</div><div class="empty-title">Список пуст</div><div class="empty-sub">Нажмите звёздочку у актива на рынке.</div></div>`
-      : `<div class="empty"><div class="empty-title">Ничего не найдено</div><div class="empty-sub">Попробуйте другой фильтр.</div></div>`;
-  } else {
-    list.innerHTML = assets.map((asset, index) => assetRow(asset, index, animate)).join("");
+  const assets = marketAssets();
+  const signature = state.filter + "|" + assets.map((asset) => asset.symbol).join(",");
+  if (list.dataset.sig !== signature || list.children.length !== assets.length) {
+    // Состав списка изменился — пересобираем строки один раз.
+    const animate = rowAnimated(list);
+    list.dataset.sig = signature;
+    list.innerHTML = assets.length
+      ? assets.map((asset, index) => assetRow(asset, index, animate)).join("")
+      : marketEmptyHtml();
+  } else if (assets.length) {
+    // Тот же список — обновляем только цифры, не трогая DOM-структуру.
+    patchMarketRows(list, assets);
   }
   settleRows(list);
 }
+
+function patchMarketRows(list, assets) {
+  const rows = list.children;
+  for (let index = 0; index < assets.length; index += 1) {
+    const asset = assets[index];
+    const row = rows[index];
+    if (!row || row.dataset.symbol !== asset.symbol) continue;
+
+    const quote = quoteFor(asset.symbol);
+    const available = quote && quote.priceCents;
+    const change = quote ? Number(quote.changePct) || 0 : 0;
+    const tone = classFor(change);
+    const isRisk = asset.kind === "risk" || asset.gold;
+    const locked = isRisk && !riskUnlocked();
+
+    row.classList.toggle("locked", locked);
+    row.classList.toggle("risk", isRisk);
+
+    const priceNode = row.querySelector(".price b");
+    const priceText = available ? money(quote.priceCents) : "—";
+    if (priceNode && priceNode.textContent !== priceText) priceNode.textContent = priceText;
+
+    const deltaNode = row.querySelector(".price .delta");
+    if (deltaNode) {
+      const deltaText = available ? pct(change) : "—";
+      if (deltaNode.textContent !== deltaText) deltaNode.textContent = deltaText;
+      const deltaClass = "delta " + tone;
+      if (deltaNode.className !== deltaClass) deltaNode.className = deltaClass;
+    }
+
+    const spark = row.querySelector(".spark");
+    if (spark) {
+      const sparkClass = "spark " + (isRisk ? "gold" : tone);
+      if (spark.className !== sparkClass) spark.className = sparkClass;
+      const path = spark.querySelector("path");
+      const shape = sparkPath(quote);
+      if (path && path.getAttribute("d") !== shape) path.setAttribute("d", shape);
+    }
+
+    const sub = row.querySelector(".row-sub");
+    if (sub) {
+      const html = assetSubHtml(asset);
+      if (sub.__html !== html) {
+        sub.innerHTML = html;
+        sub.__html = html;
+      }
+    }
+
+    const favorite = state.favorites.includes(asset.symbol);
+    const star = row.querySelector(".star-btn");
+    if (star) {
+      const starClass = favorite ? "star-btn on" : "star-btn";
+      if (star.className !== starClass) star.className = starClass;
+      const glyph = favorite ? "★" : "☆";
+      if (star.textContent !== glyph) star.textContent = glyph;
+      star.setAttribute("aria-pressed", favorite ? "true" : "false");
+      star.setAttribute("aria-label", favorite ? "Убрать из избранного" : "В избранное");
+    }
+  }
+}
+
 
 function renderPortfolio() {
   if (!state.player) return;
@@ -1408,7 +1518,7 @@ function renderSheet() {
   $("sheetMark").textContent = symbol.slice(0, 1);
   $("sheetMark").className = "asset-mark" + (isRisk ? " risk" : "");
   $("sheetName").textContent = asset.name;
-  $("sheetMeta").textContent = symbol + " · " + asset.sector + (isRisk ? " · золото" : "");
+  $("sheetMeta").textContent = symbol + " · " + asset.sector;
   $("sheetPrice").textContent = price ? money(price) : "—";
   const delta = $("sheetDelta");
   delta.textContent = price ? pct(change) : "нет цены";
@@ -1753,13 +1863,16 @@ async function sync(silent) {
 }
 
 async function loadMarket(silent) {
-  if (!state.ready) return;
+  if (!state.ready || state.marketBusy) return;
+  state.marketBusy = true;
   try {
     const data = await api("/api/v2/market", {});
     applyQuotes(data);
     hideOffline();
   } catch (error) {
     if (!silent) showOffline();
+  } finally {
+    state.marketBusy = false;
   }
 }
 
@@ -2572,21 +2685,6 @@ function wire() {
     else if (isSheetOpen()) closeSheet();
   });
 
-  if (!REDUCED) {
-    let frame = 0;
-    window.addEventListener("pointermove", (event) => {
-      if (frame) return;
-      frame = requestAnimationFrame(() => {
-        frame = 0;
-        const x = (event.clientX / window.innerWidth) * 2 - 1;
-        const y = (event.clientY / window.innerHeight) * 2 - 1;
-        const root = document.documentElement.style;
-        root.setProperty("--px", x.toFixed(3));
-        root.setProperty("--py", y.toFixed(3));
-      });
-    });
-  }
-
   document.addEventListener("visibilitychange", () => {
     if (document.visibilityState === "visible" && state.ready) {
       sync(true);
@@ -2602,7 +2700,8 @@ function startTicker() {
   state.timers.push(
     setInterval(() => {
       if (document.visibilityState !== "visible" || !state.ready) return;
-      loadMarket(true);
+      // Цены нужны только рынку и открытой шторке — на остальных экранах не дёргаем сеть.
+      if (screenActive("market") || state.sheet.open) loadMarket(true);
       if (Date.now() - state.lastSync > 60000) sync(true);
     }, MARKET_MS)
   );
@@ -2629,10 +2728,11 @@ async function boot() {
   syncPeriodButtons("sheetPeriods", state.sheet.period);
 
   setupTelegram();
-  await (window.__tgSdkReady || Promise.resolve());
-  setupTelegram();
+  const sdkReady = window.__tgSdkReady || Promise.resolve();
 
   if (!initData()) {
+    await sdkReady;
+    setupTelegram();
     showBootError(
       "Откройте игру через Telegram",
       "Кнопка «Играть» в боте откроет приложение с доступом к вашему профилю.",
@@ -2641,7 +2741,11 @@ async function boot() {
     return;
   }
 
-  await sync(false);
+  // Профиль грузим сразу, не дожидаясь telegram-web-app.js: он может отвечать до 2,5 с.
+  const firstSync = sync(false);
+  await sdkReady;
+  setupTelegram();
+  await firstSync;
   if (state.ready) startTicker();
 }
 

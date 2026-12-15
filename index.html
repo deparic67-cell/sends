@@ -8,7 +8,9 @@
   />
   <meta name="theme-color" content="#050505" />
   <title>SENDS — учебная биржа</title>
-  <link rel="stylesheet" href="styles.css?v=20261215a" />
+  <link rel="preconnect" href="https://sends-api.deparic67.workers.dev" crossorigin />
+  <link rel="dns-prefetch" href="https://sends-api.deparic67.workers.dev" />
+  <link rel="stylesheet" href="styles.css?v=20261215b" />
   <script>
     // Telegram SDK грузим в фоне, но не ждём дольше 2,5 с.
     // Без telegram.org игра всё равно запускается: initData берём из hash.
@@ -621,6 +623,6 @@
       box.textContent = "Ошибка запуска: " + (event.message || "неизвестная") + ". Пришлите этот текст разработчику.";
     });
   </script>
-  <script src="app.js?v=20261215a"></script>
+  <script src="app.js?v=20261215b"></script>
 </body>
 </html>

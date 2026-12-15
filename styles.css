@@ -4,26 +4,31 @@
    ============================================================ */
 
 :root {
-  --bg: #06070b;
-  --bg-2: #0b0e15;
-  --card: rgba(20, 24, 34, 0.66);
-  --card-2: rgba(255, 255, 255, 0.045);
-  --line: rgba(255, 255, 255, 0.085);
-  --line-2: rgba(255, 255, 255, 0.14);
-  --text: #f3f6fc;
-  --muted: #949cb0;
-  --dim: #687084;
-  --accent: #35e0c0;
-  --accent-2: #8affdf;
-  --accent-rgb: 53, 224, 192;
-  --accent-ink: #04120f;
-  --up: #3ce08d;
-  --down: #ff5f7c;
-  --warn: #ffb648;
-  --blue: #61a8ff;
-  --violet: #a68cff;
-  --radius: 22px;
-  --radius-sm: 15px;
+  /* Чёрно-белый брутализм: только оттенки серого, один золотой акцент
+     для RISK. Никаких неоновых заливок и мягких «пузырей». */
+  --bg: #050505;
+  --bg-2: #0a0a0a;
+  --card: #0c0c0c;
+  --card-2: #141414;
+  --line: #262626;
+  --line-2: #3a3a3a;
+  --text: #f7f7f7;
+  --muted: #9c9c9c;
+  --dim: #6d6d6d;
+  --accent: #ffffff;
+  --accent-2: #ffffff;
+  --accent-rgb: 255, 255, 255;
+  --accent-ink: #000000;
+  --up: #ffffff;
+  --down: #8f8f8f;
+  --warn: #d4d4d4;
+  --blue: #b0b0b0;
+  --violet: #cfcfcf;
+  --gold: #deba5c;
+  --gold-2: #fff3c4;
+  --gold-rgb: 222, 186, 92;
+  --radius: 2px;
+  --radius-sm: 2px;
   --nav-h: 72px;
   --safe-top: env(safe-area-inset-top, 0px);
   --safe-bottom: env(safe-area-inset-bottom, 0px);
@@ -2523,4 +2528,571 @@ svg {
   .bg-grid {
     transform: none !important;
   }
+}
+
+/* ============================================================
+   BRUTAL MONO — финальный слой.
+   Всё острое, чёрно-белое; золото только у RISK.
+   ============================================================ */
+
+body {
+  letter-spacing: 0;
+  background: #050505;
+}
+
+h1, h2, h3,
+.hero-label,
+.sec-title,
+.sec-inline h3,
+.sheet-h {
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+}
+
+/* Атмосфера: вместо неоновых пятен — едва заметная сетка. */
+.bg {
+  background:
+    linear-gradient(rgba(255, 255, 255, 0.028) 1px, transparent 1px) 0 0 / 100% 56px,
+    linear-gradient(90deg, rgba(255, 255, 255, 0.028) 1px, transparent 1px) 0 0 / 56px 100%,
+    #050505;
+}
+
+.blob,
+.bg-grid {
+  display: none !important;
+}
+
+/* Плоские панели с жёсткой рамкой вместо стекла и свечения. */
+.card {
+  border-radius: 2px;
+  background: #0a0a0a;
+  border: 1px solid #262626;
+  box-shadow: none;
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+}
+
+.card::after {
+  display: none;
+}
+
+.hero {
+  border-bottom: 2px solid #ffffff;
+}
+
+.brand-mark,
+.hero-avatar,
+.icon-btn {
+  border-radius: 2px;
+}
+
+.brand-text b {
+  text-transform: uppercase;
+  letter-spacing: 0.14em;
+}
+
+/* Кнопки: инверсия чёрное/белое, без градиентов и теней. */
+.primary {
+  border-radius: 2px;
+  color: #000;
+  background: #fff;
+  border: 1px solid #fff;
+  box-shadow: none;
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+  font-weight: 800;
+}
+
+.primary:active {
+  background: #d6d6d6;
+  transform: none;
+}
+
+.primary:disabled {
+  color: #6d6d6d;
+  background: #121212;
+  border-color: #333;
+}
+
+.ghost {
+  border-radius: 2px;
+  color: var(--text);
+  background: transparent;
+  border: 1px solid #3a3a3a;
+  box-shadow: none;
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+}
+
+.ghost:active {
+  background: #171717;
+}
+
+/* Фильтры: строгие прямоугольные вкладки. */
+.filters {
+  gap: 6px;
+}
+
+.filters button {
+  border-radius: 0;
+  padding: 9px 12px;
+  font-size: 11px;
+  font-weight: 800;
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+  color: var(--muted);
+  background: #0a0a0a;
+  border: 1px solid #2e2e2e;
+}
+
+.filters button:active {
+  transform: none;
+  background: #171717;
+}
+
+.filters button.active {
+  color: #000;
+  background: #fff;
+  border-color: #fff;
+  box-shadow: none;
+}
+
+.filters button.gold-tab {
+  color: var(--gold);
+  border-color: rgba(var(--gold-rgb), 0.55);
+}
+
+.filters button.gold-tab.active {
+  color: #000;
+  background: linear-gradient(135deg, var(--gold-2), var(--gold));
+  border-color: var(--gold-2);
+}
+
+/* Строки рынка: жёсткие рамки, при нажатии — инверсия. */
+.asset-row {
+  border-radius: 0;
+  background: #080808;
+  border: 1px solid #242424;
+  border-left: 2px solid #3d3d3d;
+  transition: background 0.14s, border-color 0.14s;
+}
+
+.asset-row:active {
+  transform: none;
+  background: #121212;
+  border-color: #595959;
+}
+
+.asset-row.risk {
+  background:
+    linear-gradient(90deg, rgba(var(--gold-rgb), 0.09), transparent 58%),
+    #080808;
+  border-color: rgba(var(--gold-rgb), 0.42);
+  border-left: 2px solid var(--gold);
+}
+
+.asset-row.risk:active {
+  background:
+    linear-gradient(90deg, rgba(var(--gold-rgb), 0.16), transparent 70%),
+    #101010;
+  border-color: var(--gold);
+}
+
+.asset-row.locked {
+  opacity: 0.55;
+}
+
+.mark,
+.asset-mark {
+  border-radius: 0;
+  color: #fff;
+  background: #141414;
+  border: 1px solid #3a3a3a;
+  box-shadow: none;
+}
+
+.mark.meme {
+  background: #161616;
+  border-color: #444;
+  box-shadow: none;
+}
+
+.mark.game {
+  background: #101010;
+  border-color: #555;
+  box-shadow: none;
+}
+
+.mark.risk,
+.asset-mark.risk {
+  color: var(--gold-2);
+  background: linear-gradient(135deg, rgba(var(--gold-rgb), 0.3), rgba(var(--gold-rgb), 0.06));
+  border: 1px solid var(--gold);
+  box-shadow: 0 0 14px rgba(var(--gold-rgb), 0.22);
+}
+
+.gold-tag {
+  display: inline-block;
+  margin-left: 7px;
+  padding: 1px 5px;
+  font-style: normal;
+  font-size: 8px;
+  font-weight: 900;
+  letter-spacing: 0.12em;
+  vertical-align: middle;
+  color: #000;
+  background: linear-gradient(135deg, var(--gold-2), var(--gold));
+}
+
+.spark.up path { stroke: #f2f2f2; }
+.spark.down path { stroke: #7a7a7a; }
+
+.spark.gold path {
+  stroke: var(--gold);
+  stroke-width: 1.9;
+  filter: drop-shadow(0 0 4px rgba(var(--gold-rgb), 0.85));
+  animation: gold-shimmer 2.2s ease-in-out infinite;
+}
+
+@keyframes gold-shimmer {
+  0%, 100% { stroke-opacity: 1; }
+  50% { stroke-opacity: 0.45; }
+}
+
+.up, .delta.up { color: #ffffff; }
+.down, .delta.down { color: #8f8f8f; }
+
+/* Навигация: сплошная чёрная полоса с белой линией сверху. */
+.nav {
+  border-radius: 0;
+  background: #050505;
+  border: 1px solid #2c2c2c;
+  box-shadow: none;
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+}
+
+.nav button {
+  border-radius: 0;
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+}
+
+.nav button.active {
+  color: #000;
+  background: #fff;
+}
+
+.nav button.active svg {
+  filter: none;
+}
+
+/* Шторка сделки: чёрный лист, белая шапка, у RISK — золотая. */
+.sheet {
+  border-radius: 0;
+  background: #070707;
+  border: 1px solid #2e2e2e;
+  border-bottom: 0;
+  box-shadow: 0 -1px 0 #fff, 0 -20px 60px rgba(0, 0, 0, 0.75);
+  backdrop-filter: none;
+}
+
+.sheet.risk {
+  border-color: rgba(var(--gold-rgb), 0.55);
+  box-shadow: 0 -2px 0 var(--gold), 0 -20px 60px rgba(0, 0, 0, 0.8);
+}
+
+.grab {
+  border-radius: 0;
+  background: #fff;
+}
+
+.sheet.risk .grab {
+  background: var(--gold);
+}
+
+.sheet-backdrop {
+  backdrop-filter: none;
+  background: rgba(0, 0, 0, 0.78);
+}
+
+.sheet .periods button {
+  border-radius: 0;
+}
+
+.chip {
+  border-radius: 0;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  border: 1px solid #3a3a3a;
+  background: #101010;
+}
+
+.chip:active {
+  background: #fff;
+  color: #000;
+}
+
+.sheet-turbo.gold {
+  color: var(--gold-2);
+  background: rgba(var(--gold-rgb), 0.08);
+  border: 1px solid rgba(var(--gold-rgb), 0.45);
+}
+
+/* Уведомления и плавающие суммы закрытых сделок. */
+.toast {
+  border-radius: 0;
+  background: #050505;
+  border: 1px solid #fff;
+  box-shadow: none;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+}
+
+.toast.ok { border-color: #fff; box-shadow: none; }
+.toast.bad { border-color: #666; box-shadow: none; }
+
+.floaters {
+  position: fixed;
+  z-index: 78;
+  left: 50%;
+  bottom: calc(var(--nav-h) + 82px + var(--safe-bottom));
+  transform: translateX(-50%);
+  width: min(92vw, 430px);
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  pointer-events: none;
+}
+
+.floater {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 9px 12px;
+  background: #050505;
+  border: 1px solid #ffffff;
+  border-left: 3px solid #ffffff;
+  opacity: 0;
+  transform: translateY(14px) scale(0.98);
+  transition: opacity 0.24s ease, transform 0.3s var(--ease);
+}
+
+.floater.show {
+  opacity: 1;
+  transform: none;
+}
+
+.floater.out {
+  opacity: 0;
+  transform: translateY(-8px);
+}
+
+.floater.down {
+  border-color: #4a4a4a;
+  border-left-color: #6d6d6d;
+}
+
+.fl-ico {
+  flex: 0 0 30px;
+  width: 30px;
+  height: 30px;
+  display: grid;
+  place-items: center;
+  font-size: 17px;
+  font-weight: 900;
+  color: #000;
+  background: #fff;
+}
+
+.floater.down .fl-ico {
+  color: #9c9c9c;
+  background: #141414;
+  border: 1px solid #3d3d3d;
+}
+
+.fl-main {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+
+.fl-main b {
+  font-size: 16px;
+  font-weight: 900;
+  letter-spacing: 0.02em;
+  font-variant-numeric: tabular-nums;
+}
+
+.fl-main i {
+  font-style: normal;
+  font-size: 9.5px;
+  font-weight: 700;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: var(--muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.floater.gold {
+  border-color: var(--gold);
+  border-left-color: var(--gold-2);
+  box-shadow: 0 0 18px rgba(var(--gold-rgb), 0.18);
+}
+
+.floater.gold .fl-ico {
+  color: #000;
+  background: linear-gradient(135deg, var(--gold-2), var(--gold));
+  border: 0;
+}
+
+/* Мелочи: звёзды, прогресс, кубки — тоже без скруглений и неона. */
+.star-btn.on { color: #fff; }
+
+.progress,
+.progress > i,
+.wheel-hub {
+  border-radius: 0;
+}
+
+.learn-no {
+  color: #000;
+  background: #fff;
+  border-radius: 0;
+}
+
+.legal {
+  border-top: 1px solid #2a2a2a;
+  padding-top: 10px;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  font-size: 9.5px;
+}
+
+@media (max-width: 380px) {
+  .filters button { font-size: 10px; padding: 8px 10px; }
+}
+
+/* Пилюли, стороны сделки, периоды — тоже строго ч/б. */
+.pill {
+  border-radius: 0;
+  background: #111111;
+  border: 1px solid #333333;
+}
+
+.pill.up {
+  color: #ffffff;
+  background: #161616;
+  border-color: #5a5a5a;
+}
+
+.pill.down {
+  color: #9a9a9a;
+  background: #0f0f0f;
+  border-color: #3a3a3a;
+}
+
+.side-dot {
+  border-radius: 0;
+}
+
+.side-dot.buy {
+  color: #ffffff;
+  background: #161616;
+  border: 1px solid #3a3a3a;
+}
+
+.side-dot.sell {
+  color: #9a9a9a;
+  background: #0d0d0d;
+  border: 1px solid #2e2e2e;
+}
+
+.side button {
+  border-radius: 0;
+}
+
+.side button[data-side="buy"].active {
+  color: #000000;
+  background: #ffffff;
+}
+
+.side button[data-side="sell"].active {
+  color: #000000;
+  background: #7f7f7f;
+}
+
+.periods button {
+  border-radius: 0;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+}
+
+.periods button.active {
+  color: #000000;
+  background: #ffffff;
+  box-shadow: none;
+}
+
+.sheet-turbo {
+  border-radius: 0;
+}
+
+.learn-card {
+  border-radius: 0;
+}
+
+/* Золотой перелив на карточке RISK. */
+.asset-row.risk {
+  position: relative;
+  overflow: hidden;
+}
+
+.asset-row.risk::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background: linear-gradient(
+    115deg,
+    transparent 18%,
+    rgba(255, 243, 196, 0.16) 42%,
+    rgba(222, 186, 92, 0.06) 54%,
+    transparent 72%
+  );
+  transform: translateX(-130%);
+  animation: gold-sweep 4.2s ease-in-out infinite;
+}
+
+.asset-row.risk > * {
+  position: relative;
+  z-index: 1;
+}
+
+@keyframes gold-sweep {
+  0%, 55% { transform: translateX(-130%); }
+  85%, 100% { transform: translateX(130%); }
+}
+
+/* Магазин: звёзды — белый прямоугольник, без золотой заливки. */
+.stars {
+  border-radius: 0;
+  color: #000000;
+  background: #ffffff;
+  border: 1px solid #ffffff;
+  box-shadow: none;
+}
+
+.shop-title {
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+
+.badge-note {
+  border-radius: 0;
+  background: #101010;
+  border: 1px solid #2e2e2e;
 }

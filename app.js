@@ -36,6 +36,26 @@ function money(cents) {
   return (value < 0 ? "-" : "") + "$" + nfMoney.format(Math.abs(value));
 }
 
+function shortMoney(cents) {
+  const value = (Number(cents) || 0) / 100;
+  if (value >= 1000000) return "$" + Math.round(value / 100000) / 10 + "M";
+  if (value >= 1000) return "$" + Math.round(value / 1000) + "K";
+  return "$" + Math.round(value);
+}
+
+// Крупные суммы в уведомлениях — без копеек: «+$1 000», а не «+$1 000,00».
+function floaterMoney(cents) {
+  const value = Math.abs(Number(cents) || 0) / 100;
+  const digits = value >= 1000 ? 0 : 2;
+  return (
+    "$" +
+    new Intl.NumberFormat("ru-RU", {
+      minimumFractionDigits: digits,
+      maximumFractionDigits: digits
+    }).format(value)
+  );
+}
+
 function pct(value) {
   const number = Number(value) || 0;
   const clean = Math.abs(number) < 0.005 ? 0 : number;
@@ -161,22 +181,13 @@ function setupTelegram() {
   } catch (error) {}
 
   try {
-    if (tg.setHeaderColor) tg.setHeaderColor("#08090c");
-    if (tg.setBackgroundColor) tg.setBackgroundColor("#08090c");
+    if (tg.setHeaderColor) tg.setHeaderColor("#050505");
+    if (tg.setBackgroundColor) tg.setBackgroundColor("#050505");
     if (tg.disableVerticalSwipes) tg.disableVerticalSwipes();
   } catch (error) {}
 
-  const theme = tg.themeParams || {};
-  let accent = theme.button_color || "";
-  if (!accent) {
-    const fromHash = hashParams().tgWebAppThemeParams;
-    if (fromHash) {
-      try {
-        accent = JSON.parse(fromHash).button_color || "";
-      } catch (error) {}
-    }
-  }
-  if (/^#[0-9a-f]{6}$/i.test(accent)) applyAccent(accent);
+  // Интерфейс строго чёрно-белый: цвет кнопок из темы Telegram игнорируем,
+  // иначе синяя кнопка бота ломает всю монохромную картинку.
 
   if (tg.BackButton) {
     tg.BackButton.onClick(() => {
@@ -407,12 +418,7 @@ function applyState(data) {
 
   if (Array.isArray(data.autoClosed) && data.autoClosed.length) {
     const total = data.autoClosed.reduce((sum, item) => sum + Number(item.pnlCents || 0), 0);
-    const first = data.autoClosed[0];
-    const sign = total >= 0 ? "+" : "−";
-    toast(
-      "Автозакрытие " + escapeHtml(first.symbol) + ": " + sign + money(Math.abs(total)),
-      total >= 0 ? "ok" : "bad"
-    );
+    data.autoClosed.forEach((item) => floater(item, "auto"));
     haptic(total >= 0 ? "success" : "error");
   }
 
@@ -444,9 +450,6 @@ function applyQuotes(data) {
     renderSheet();
     flashSheetPrice();
     liveSheetTick();
-  }
-  if (state.holdings.some((holding) => holding.exitAt && holding.exitAt <= serverNow())) {
-    sync(true);
   }
 }
 
@@ -669,8 +672,22 @@ function createChart(canvas, tip, options) {
 
       const first = Number(points[0].p);
       const last = Number(points[points.length - 1].p);
-      const tone = chart.color === "accent" ? "accent" : last >= first ? "up" : "down";
-      const color = tone === "up" ? "60,224,141" : tone === "down" ? "255,95,124" : "53,224,192";
+      const tone =
+        chart.color === "gold"
+          ? "gold"
+          : chart.color === "accent"
+            ? "accent"
+            : last >= first
+              ? "up"
+              : "down";
+      const color =
+        tone === "gold"
+          ? "222,186,92"
+          : tone === "up"
+            ? "236,236,236"
+            : tone === "down"
+              ? "132,132,132"
+              : "236,236,236";
 
       let progress = 1;
       if (!REDUCED && chart.animStart) {
@@ -730,8 +747,15 @@ function createChart(canvas, tip, options) {
       ctx.lineCap = "round";
       trace(visible);
       ctx.strokeStyle = "rgb(" + color + ")";
-      ctx.lineWidth = 1.7;
+      ctx.lineWidth = tone === "gold" ? 2 : 1.7;
       ctx.stroke();
+      if (tone === "gold") {
+        // Светлый блик поверх золотой линии — «перелив» на графике RISK.
+        trace(visible);
+        ctx.strokeStyle = "rgba(255,246,205,0.8)";
+        ctx.lineWidth = 0.8;
+        ctx.stroke();
+      }
       ctx.restore();
 
       // Точка на конце — с мягким ореолом.
@@ -834,7 +858,7 @@ const charts = {};
 /* ---------------- rendering helpers ---------------- */
 
 function markClass(kind) {
-  return kind === "meme" ? "meme" : kind === "game" ? "game" : "";
+  return kind === "meme" ? "meme" : kind === "game" ? "game" : kind === "risk" ? "risk" : "";
 }
 
 function sparkPath(quote) {
@@ -889,9 +913,16 @@ function assetRow(asset, index, animate) {
   const price = available ? money(quote.priceCents) : "—";
   const delta = available ? pct(change) : "—";
   const path = sparkPath(quote);
-  const isTurbo = Boolean(asset.turbo || (quote && quote.turbo));
+  const isRisk = asset.kind === "risk" || asset.gold;
+  const locked = isRisk && !riskUnlocked();
   const subParts = [asset.symbol, asset.sector];
-  if (isTurbo) subParts.push(change >= 100 ? "🔥 памп" : "⚡ турбо");
+  if (isRisk) {
+    subParts.push(locked ? "🔒 нужен баланс $500 000" : "0,5% ×100 · 40% ноль");
+  } else if (asset.kind === "meme") {
+    subParts.push("5% обнуление");
+  } else if (asset.kind === "game") {
+    subParts.push("без обнуления");
+  }
   if (!available) {
     subParts.push("данные недоступны");
   } else if (quote && quote.stale) {
@@ -903,13 +934,13 @@ function assetRow(asset, index, animate) {
   }
 
   return `
-    <div class="asset-row${animate}" data-symbol="${escapeHtml(asset.symbol)}" role="button" tabindex="0" style="--i:${index}">
-      <span class="mark ${markClass(asset.kind)}${isTurbo ? " turbo" : ""}">${escapeHtml(asset.symbol.slice(0, 1))}</span>
+    <div class="asset-row${isRisk ? " risk" : ""}${locked ? " locked" : ""}${animate}" data-symbol="${escapeHtml(asset.symbol)}" role="button" tabindex="0" style="--i:${index}">
+      <span class="mark ${markClass(asset.kind)}">${escapeHtml(asset.symbol.slice(0, 1))}</span>
       <span class="row-main">
-        <b>${escapeHtml(asset.name)}</b>
+        <b>${escapeHtml(asset.name)}${isRisk ? '<i class="gold-tag">GOLD</i>' : ""}</b>
         <span class="row-sub">${subParts.map((part) => (part.indexOf("<") === 0 ? part : escapeHtml(part))).join(" · ")}</span>
       </span>
-      <span class="spark ${tone}">
+      <span class="spark ${isRisk ? "gold" : tone}">
         <svg viewBox="0 0 58 26" preserveAspectRatio="none" aria-hidden="true"><path d="${path}"></path></svg>
       </span>
       <span class="price">
@@ -918,6 +949,20 @@ function assetRow(asset, index, animate) {
       </span>
       <button class="star-btn ${favorite ? "on" : ""}" type="button" data-star="${escapeHtml(asset.symbol)}" aria-label="${favorite ? "Убрать из избранного" : "В избранное"}" aria-pressed="${favorite ? "true" : "false"}">${favorite ? "★" : "☆"}</button>
     </div>`;
+}
+
+function riskAsset() {
+  return state.assets.find((asset) => asset.kind === "risk") || null;
+}
+
+function riskUnlockCents() {
+  const asset = riskAsset();
+  return Number(asset && asset.unlockCents) || 50000000;
+}
+
+function riskUnlocked() {
+  // Сервер пускает в RISK по свободному балансу — клиент проверяет то же самое.
+  return Number(state.player && state.player.cashCents) >= riskUnlockCents();
 }
 
 function renderHero() {
@@ -943,13 +988,15 @@ function renderMarket() {
   const filter = state.filter;
   let assets = state.assets;
   if (filter === "fav") assets = assets.filter((asset) => state.favorites.includes(asset.symbol));
-  else if (filter === "turbo") assets = assets.filter((asset) => asset.turbo || (state.quotes[asset.symbol] && state.quotes[asset.symbol].turbo));
+  else if (filter === "low") assets = assets.filter((asset) => asset.kind === "meme" && !asset.hidden);
+  else if (filter === "stable") assets = assets.filter((asset) => asset.kind === "game" && !asset.hidden);
+  else if (filter === "risk") assets = assets.filter((asset) => asset.kind === "risk" && !asset.hidden);
   else if (filter !== "all") assets = assets.filter((asset) => asset.kind === filter);
 
   const hint = $("marketHint");
-  if (filter === "meme") hint.textContent = "тик каждые 3 секунды";
-  else if (filter === "turbo") hint.textContent = "×100 за секунды";
-  else if (filter === "game") hint.textContent = "дорогие и стабильные";
+  if (filter === "low") hint.textContent = "5% шанс обнуления";
+  else if (filter === "stable") hint.textContent = "без обнуления";
+  else if (filter === "risk") hint.textContent = riskUnlocked() ? "×100 или ноль" : "нужен баланс $500 000";
   else if (filter === "fav") hint.textContent = state.favorites.length + " в избранном";
   else hint.textContent = state.assets.length + " инструментов";
 
@@ -1155,7 +1202,7 @@ function renderFriends() {
   $("refInvited").textContent = String(ref.invited || 0);
   $("refRewarded").textContent = String(ref.rewarded || 0);
   $("refEarned").textContent = money(ref.earnedCents || 0);
-  $("refBonus").textContent = money(ref.bonusCents || 2500);
+  $("refBonus").textContent = money(ref.bonusCents || 5000);
 }
 
 function renderQuests() {
@@ -1354,33 +1401,40 @@ function renderSheet() {
   const change = quote ? Number(quote.changePct) || 0 : 0;
   const tone = classFor(change);
 
-  const isTurbo = Boolean(asset.turbo || (quote && quote.turbo));
+  const isRisk = asset.kind === "risk" || asset.gold;
+  const locked = isRisk && !riskUnlocked();
+  const isMeme = asset.kind === "meme";
+  $("tradeSheet").classList.toggle("risk", isRisk);
   $("sheetMark").textContent = symbol.slice(0, 1);
-  $("sheetMark").className = "asset-mark" + (isTurbo ? " turbo" : "");
+  $("sheetMark").className = "asset-mark" + (isRisk ? " risk" : "");
   $("sheetName").textContent = asset.name;
-  $("sheetMeta").textContent = symbol + " · " + asset.sector + (isTurbo ? " · ⚡ турбо" : "");
+  $("sheetMeta").textContent = symbol + " · " + asset.sector + (isRisk ? " · золото" : "");
   $("sheetPrice").textContent = price ? money(price) : "—";
   const delta = $("sheetDelta");
   delta.textContent = price ? pct(change) : "нет цены";
   delta.className = "delta " + tone;
-  const isMeme = asset.kind === "meme";
   const turboNote = $("sheetTurbo");
   if (turboNote) {
-    const hot = Boolean(isMeme && change >= 100);
     const live = holdingFor(symbol);
     const left = live && live.exitAt ? clockText(live.exitAt - serverNow()) : "";
     turboNote.hidden = false;
-    turboNote.classList.toggle("hot", hot);
-    if (isMeme) {
-      if (hot) {
-        turboNote.textContent = "🔥 Памп идёт! Позиция может закрыться в любой момент — на +100% или по таймеру.";
-      } else if (isTurbo) {
-        turboNote.textContent = "⚡ Турбо-мем: позиция закроется сама через " + (left || "40–150 с") + " или на +100%/−50%.";
-      } else {
-        turboNote.textContent = "🎲 Позиция закроется сама по таймеру или на +100%/−50%.";
-      }
+    turboNote.classList.toggle("gold", isRisk);
+    turboNote.classList.remove("hot");
+    if (isRisk) {
+      turboNote.textContent = locked
+        ? "🔒 RISK откроется, когда баланс достигнет " + money(riskUnlockCents()) + "."
+        : "RISK: 0,5% шанс на ×100 и 40% шанс на полный ноль. Позиция закроется сама через " +
+          (left || "45–180 с") + ".";
+    } else if (isMeme) {
+      turboNote.textContent =
+        "🎲 Небольшой риск: позиция закроется сама через " +
+        (left || "40–150 с") +
+        " или на +100%/−50%. Есть 5% шанс потерять всё.";
     } else {
-      turboNote.textContent = "🕒 Спокойная акция: позиция закроется сама через " + (left || "40–150 с") + " или на +100%/−50%.";
+      turboNote.textContent =
+        "🕒 Минимум риска: позиция закроется сама через " +
+        (left || "40–150 с") +
+        " или на +100%/−50%. Полного нуля здесь нет.";
     }
   }
 
@@ -1443,6 +1497,16 @@ function tickTimers() {
     if (left <= 0) due = true;
     el.textContent = clockText(left);
   });
+  // Событие риска (ковёр мема, ×100 или ноль у RISK) может случиться
+  // раньше таймера — просим сервер закрыть позицию ровно в этот момент.
+  if (!state.riskFired) state.riskFired = new Set();
+  state.holdings.forEach((holding) => {
+    if (!(holding.riskAt > 0) || holding.riskAt > serverNow()) return;
+    const key = holding.symbol + ":" + holding.riskAt;
+    if (state.riskFired.has(key)) return;
+    state.riskFired.add(key);
+    due = true;
+  });
   document.querySelectorAll("[data-cooldown]").forEach((el) => {
     const left = Number(el.dataset.cooldown) - serverNow();
     el.textContent = clockText(left);
@@ -1463,22 +1527,39 @@ function tradeBlockReason() {
   }
   const asset = state.assetMap[state.sheet.symbol];
   if (state.sheet.side === "buy" && asset && asset.hidden) return "Только продажа (архив)";
+  if (state.sheet.side === "buy" && asset && asset.kind === "risk") {
+    if (!riskUnlocked()) return "Нужен баланс " + money(riskUnlockCents());
+    if (Number(state.player.cashCents) < minStakeCents()) return "Нужно " + money(minStakeCents()) + " свободных";
+  }
   return "";
 }
 
 function maxStakeCents() {
+  const asset = state.assetMap[state.sheet.symbol];
+  if (asset && asset.kind === "risk") return Number(asset.maxStakeCents) || 200000000;
   return 500000;
+}
+
+function minStakeCents() {
+  const asset = state.assetMap[state.sheet.symbol];
+  if (asset && asset.kind === "risk") return Number(asset.minStakeCents) || 50000000;
+  return 100;
 }
 
 function buildChips(holding) {
   const chips = $("chips");
+  const asset = state.assetMap[state.sheet.symbol];
+  const isRisk = Boolean(asset && asset.kind === "risk");
   if (state.sheet.side === "buy") {
     const cash = Math.min(Number(state.player && state.player.cashCents) || 0, maxStakeCents());
-    const values = [1000, 5000, 10000, 50000, 100000, 500000].filter((value) => value <= cash);
+    const min = minStakeCents();
+    const values = (isRisk ? [min, 100000000, 200000000] : [1000, 5000, 10000, 50000, 100000, 500000]).filter(
+      (value) => value >= min && value <= cash
+    );
     let html = values
-      .map((value) => `<button class="chip" data-amount="${value}" type="button">$${value / 100}</button>`)
+      .map((value) => `<button class="chip" data-amount="${value}" type="button">${shortMoney(value)}</button>`)
       .join("");
-    if (cash >= 100) html += `<button class="chip" data-amount="${cash}" type="button">Макс</button>`;
+    if (cash >= min) html += `<button class="chip" data-amount="${cash}" type="button">Макс</button>`;
     chips.innerHTML = html;
   } else if (holding && holding.qty > 0) {
     chips.innerHTML = [25, 50, 100]
@@ -1509,14 +1590,20 @@ function updateAction() {
   if (side === "buy") {
     const amount = Math.round(parseNumber(input.value) * 100);
     const cash = Number(state.player.cashCents) || 0;
+    const asset = state.assetMap[symbol];
+    const min = minStakeCents();
     const stake = Math.min(cash, maxStakeCents());
-    button.textContent = amount >= 100 ? "Купить на " + money(amount) : "Купить";
-    button.disabled = state.busy || blocked || stake < 100 || !(amount >= 100) || amount > stake;
+    button.textContent = amount >= min ? "Купить на " + money(amount) : "Купить";
+    button.disabled = state.busy || blocked || stake < min || !(amount >= min) || amount > stake;
     if (blocked) button.textContent = blocked;
-    else if (stake < 100) button.textContent = "Недостаточно денег";
-    else if (amount > stake) button.textContent = "Максимум $5 000 в позицию";
-    if (price > 0 && amount >= 100) {
+    else if (stake < min) button.textContent = "Недостаточно денег";
+    else if (amount > stake) {
+      button.textContent = "Максимум " + money(maxStakeCents()) + " в позицию";
+    }
+    if (price > 0 && amount >= min) {
       estimate.innerHTML = `Получите ≈ <b>${qtyText(amount / price)} ${escapeHtml(symbol)}</b> по ${money(price)}`;
+    } else if (asset && asset.kind === "risk") {
+      estimate.innerHTML = `Минимум — <b>${money(min)}</b>, максимум — <b>${money(maxStakeCents())}</b> в позицию.`;
     } else {
       estimate.innerHTML = `Мин. сумма — <b>$1</b>, макс. позиция — <b>$5 000</b>.`;
     }
@@ -1554,8 +1641,9 @@ async function executeTrade() {
   let body;
   if (side === "buy") {
     const amount = Math.round(parseNumber($("amountInput").value) * 100);
-    if (!(amount >= 100)) {
-      showTradeError("Введите сумму от $1");
+    const min = minStakeCents();
+    if (!(amount >= min)) {
+      showTradeError("Введите сумму от " + money(min));
       return;
     }
     if (amount > state.player.cashCents) {
@@ -1563,7 +1651,7 @@ async function executeTrade() {
       return;
     }
     if (amount > maxStakeCents()) {
-      showTradeError("Максимум $5 000 в одну позицию");
+      showTradeError("Максимум " + money(maxStakeCents()) + " в одну позицию");
       return;
     }
     body = { symbol, side: "buy", amountCents: amount };
@@ -1600,6 +1688,12 @@ async function executeTrade() {
         (trade.exitAt ? " · закроется через " + clockText(trade.exitAt - serverNow()) : "")
       : "Продано " + qtyText(trade.qty) + " " + symbol + " за " + money(trade.amountCents);
     toast(done, "ok");
+    if (side === "sell") {
+      floater(
+        { symbol, pnlCents: Number(trade.amountCents || 0) - costCents },
+        "sell"
+      );
+    }
     haptic("success");
     if (bigWin) celebrate(true);
     else if (profit) celebrate(false);
@@ -1734,7 +1828,8 @@ async function loadSheetHistory(force) {
     const points = data.points || [];
     state.sheet.points = points;
     state.sheet.unavailable = !points.length;
-    charts.sheet && charts.sheet.setData(points, period, "auto");
+    const sheetAsset = state.assetMap[symbol];
+    charts.sheet && charts.sheet.setData(points, period, sheetAsset && sheetAsset.kind === "risk" ? "gold" : "auto");
     if (!points.length) {
       charts.sheet && charts.sheet.setEmpty(data.unavailable ? "Данные по этому активу недоступны" : "Нет данных за этот период");
     }
@@ -2063,9 +2158,45 @@ function go(name) {
   }
 }
 
-/* ---------------- toast / boot / offline ---------------- */
+/* ---------------- toast / floaters / boot / offline ---------------- */
 
 let toastTimer = null;
+
+const FLOATER_REASON = {
+  profit: "цель +100%",
+  loss: "стоп −50%",
+  timer: "закрыто по таймеру",
+  moon: "RISK ×100",
+  zero: "RISK в ноль",
+  rug: "мем обнулился"
+};
+
+/* Плавающее уведомление о закрытой сделке: вместо слова «долларов» —
+   значок $ и крупная сумма. */
+function floater(item, mode) {
+  const box = $("floaters");
+  if (!box || !item) return;
+  const pnl = Number(item.pnlCents) || 0;
+  const up = pnl >= 0;
+  const reason = FLOATER_REASON[item.reason] || (mode === "sell" ? "сделка закрыта" : "автозакрытие");
+  const node = document.createElement("div");
+  node.className = "floater " + (up ? "up" : "down") + (item.symbol === "RISK" ? " gold" : "");
+  node.innerHTML = `
+    <span class="fl-ico" aria-hidden="true">$</span>
+    <span class="fl-main">
+      <b>${up ? "+" : "−"}${floaterMoney(pnl)}</b>
+      <i>${escapeHtml(item.symbol || "")} · ${escapeHtml(reason)}</i>
+    </span>`;
+  box.appendChild(node);
+  if (!REDUCED) requestAnimationFrame(() => node.classList.add("show"));
+  else node.classList.add("show");
+  setTimeout(() => {
+    node.classList.remove("show");
+    node.classList.add("out");
+    setTimeout(() => node.remove(), 420);
+  }, 3600);
+  while (box.children.length > 3) box.firstElementChild.remove();
+}
 
 function toast(text, kind) {
   const box = $("toast");
